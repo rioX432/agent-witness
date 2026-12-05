@@ -1,7 +1,7 @@
 # Architecture
 
 agent-witness records what an AI coding agent session *actually did* — as reported
-by Claude Code hooks — and turns it into a replayable, shareable audit trail.
+by supported Claude Code and Codex hooks — and turns it into a replayable, shareable audit trail.
 This document describes how the pieces fit together. Design rationale lives in
 [docs/adr/](docs/adr/); deliberate scope cuts in [NON-GOALS.md](NON-GOALS.md).
 
@@ -9,7 +9,7 @@ This document describes how the pieces fit together. Design rationale lives in
 
 ```mermaid
 flowchart TD
-    CC["Claude Code session"]
+    CC["Claude Code / Codex session"]
     EMIT["agent-witness emit<br/>(bridge invoked by each hook)"]
     WATCH["agent-witness watch<br/>(optional daemon — tokio unix-socket server)"]
     STORE[("JSONL session store<br/>~/.agent-witness/sessions/&lt;session-id&gt;/<br/>events.jsonl · raw.jsonl · meta.json")]
@@ -27,14 +27,15 @@ flowchart TD
 ```
 
 The store keeps `events.jsonl` (one `AgentEvent` per line, schema v1) next to
-`raw.jsonl` (the hook stdin preserved verbatim — the canonical record) and
-`meta.json`.
+`raw.jsonl` (canonical hook input, verbatim except disclosed signal-field omissions),
+`meta.json`, and derived `usage.json` when available. This is local storage, not
+an independently protected or immutable audit ledger.
 
 Two properties are load-bearing:
 
 - **Hooks are the canonical source** ([ADR-0001](docs/adr/0001-hooks-as-canonical-source.md)).
-  The raw hook stdin JSON is persisted verbatim; every normalized event links back
-  to it via `raw_event_ref`. The transcript adapter is a best-effort *secondary*
+  The hook input is persisted with explicit omissions where applicable; normalized
+  hook events link back via `raw_event_ref`. The transcript adapter is a best-effort *secondary*
   source and can never break hooks-based recording.
 - **No daemon required.** `emit` falls back to writing the store directly when the
   socket is absent. `watch` adds a single-writer ingest path and a one-byte
@@ -83,8 +84,9 @@ The one unforgivable bug in this project is overclaiming
 - Corrupt/unreadable store lines are skipped **and counted** — the count is shown
   in the TUI header, `ls`, and every report. Silence would imply full coverage.
 - Every report ends with an observation-scope disclaimer: hooks don't see inside
-  `bash script.sh` side effects, and a failed Bash call fires no completion hook
-  (it appears as a call with no result — never as a success).
+  `bash script.sh` side effects; missing results are unknown, and a Codex
+  completion hook does not establish the exit status. Newer Claude Code failure
+  and waiting hooks need real-session validation (#97).
 - Fixtures are real captures, sanitized by machine rules + a manual checklist,
   with provenance recorded (`tests/fixtures/*/provenance.json`). Synthetic data
   must be labeled synthetic.
@@ -108,3 +110,7 @@ runs exactly the same gate.
 | [0003](docs/adr/0003-dev-harness-and-review-accumulation.md) | Issue-driven dev harness; recurring review findings promoted to rules |
 | [0004](docs/adr/0004-distribution-cargo-dist.md) | Distribution via dist (cargo-dist): shell / Homebrew / binstall from one config |
 | [0005](docs/adr/0005-claim-vs-reality-verification.md) | Claim-vs-reality: claim-aware presentation, never claim extraction — evidence beside the final message, no truth verdict (proposed) |
+
+## Proposed evolution (not implemented)
+
+See [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-evidence-infrastructure.md). Keep hook evidence canonical for the hook source, adapters independently labelled, and all derived indexes rebuildable. An explicit task/run contract links sessions; revision-bound manifests can reference independent checks and artifacts; sanitized exporters feed external dashboards. No source is elevated into semantic correctness. A task orchestrator or reviewer remains outside this library/CLI. Schema and privacy-default changes require maintainer review.

@@ -39,9 +39,8 @@ honest-observation identity.
 - Reframe the product: not a black-box recorder for when things explode — the
   ground-truth record you check every "done, tests pass" against.
 - The honest scope of *today's* claim-check: the record shows which commands ran
-  and their `ok`/`failed`/`no-result` status; **you** do the contrast. (Tease the
-  automated claim-vs-reality section as a design direction — ADR-0005 — not a
-  shipped feature. Never imply the tool adjudicates truth today.)
+  and their `ok`/`failed`/`no-result` status; **you** do the contrast. (The claim-vs-reality panel shipped in v0.0.6; see ADR-0005. Never imply the
+  tool adjudicates truth today. Codex completion can have unknown exit status.)
 
 ## 3. The daily surfaces (the body)
 
@@ -80,8 +79,9 @@ Each: what question it answers, one command, one honest caveat.
 - Where it is: pre-v0.1, building in public; zero-privilege install (`init` and
   you're recording — no sudo, no entitlements).
 - Install one-liner + repo link.
-- Honest forward look: v0.2 direction (claim-vs-reality section, ADR-0005) framed
-  as *where this is going*, not *what it does now*.
+- Honest forward look: proposed evidence-infrastructure direction (task/run identity,
+  revision-bound evidence and interoperability) in [the roadmap](../ROADMAP.md),
+  framed as planned, not shipped. Release and launch copy require maintainer approval.
 
 ---
 
@@ -91,8 +91,8 @@ Each: what question it answers, one command, one honest caveat.
   shows the record; the reader judges.
 - Never imply coverage the tool doesn't have: script internals, `rm` side
   effects, and non-hooked activity are invisible. State the gaps in-line.
-- `no-result` is genuine ambiguity (a failed Bash fires no completion hook), never
-  "failed".
+- `no-result` is genuine ambiguity, never "failed". A Codex completion hook can
+  still leave the exit code unknown; newer failure hooks require live validation.
 - `digest` is retrospective facts, not a live cost/usage meter — don't blur it
   into a metrics-dashboard pitch.
 - The `/witness` trust boundary must survive the edit: an agent narrating its own

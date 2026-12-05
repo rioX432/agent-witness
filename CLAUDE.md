@@ -4,7 +4,7 @@
 
 ## Project Overview
 
-A session recorder and audit log for AI coding agents. Records what a Claude Code / Codex session actually did (tool calls, files, commands), shows it as a TUI timeline, and persists a replayable JSONL audit trail. Observation only — not a sandbox.
+A local-first evidence recorder for AI coding agents. Records what supported Claude Code / Codex sources expose (tool calls, referenced files, commands), shows a TUI timeline, and persists a replayable JSONL trail. Observation only — not a sandbox or an independent correctness verifier. Proposed direction and priorities: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Core Values
 
@@ -14,9 +14,9 @@ A session recorder and audit log for AI coding agents. Records what a Claude Cod
 
 ## Won't Do
 
-- **Sandboxing / prevention**: Anthropic ships an official sandbox; we observe and audit, we do not block (policy layer in v0.2 is hooks-based deny, still not a security boundary)
+- **Sandboxing / prevention**: we observe and audit, we do not block. Prevention/policy execution is not on the committed roadmap; integrate external controls if necessary
 - **Being an agent / agent framework**: saturated, out of scope
-- **v0.1 scope cuts (deliberate, from design review)**: PTY wrapping, fs watching, process polling → v0.2; socket-level network observation → v0.2 proxy / v0.3 eBPF
+- **Scope cuts**: PTY wrapping, fs watching, process polling, socket/network observation are deferred research, not scheduled release promises
 - **Quantitative "we catch everything" claims**: hooks don't see inside `Bash("script.sh")` side effects — document the gap, never paper over it
 - **Windows first-class support in v0.1**: best effort only
 
@@ -45,7 +45,7 @@ crates/
 tests/fixtures/     # sanitized hook-event JSONL from real sessions (golden test inputs)
 ```
 
-Event flow: Claude Code hooks → unix socket (`emit` bridge) → normalizer → JSONL store (`~/.agent-witness/sessions/<id>/`) + ring buffer → TUI / report.
+Event flow: supported Claude Code / Codex hooks → `emit` → optional unix socket daemon or direct store fallback → canonical raw + normalized JSONL (`~/.agent-witness/sessions/<id>/`) → TUI / report / digest. Secondary transcript evidence is labelled separately. No daemon required.
 
 ## Tech Stack
 
@@ -82,7 +82,7 @@ Human judgment points: event/report schema changes, CLI surface, launch copy. Ev
 
 ## Phasing
 
-Design is decided ahead (docs/adr/, zero-base design docs), but implementation may diverge. v0.1 issues are fully detailed; v0.2+ exist only as ADR notes and are detailed at the v0.1 gate. The v0.1 gate is a human decision after the first vertical spike (calibrate actual pace; shrink scope if estimates double).
+[docs/ROADMAP.md](docs/ROADMAP.md) is the proposed issue map and release-gate source of truth (ADR-0006 awaits maintainer acceptance). Finish P0 foundations first; P1/P2 issues are bounded design/implementation or research work with explicit dependencies, not automatic commitments. Maintainer approval is required for event/report schema changes, capture defaults, public launch and changes to trust boundaries. Keep issue completion evidence and PRs synchronized. Never close an issue for a plan alone; link actual validation artifacts and disclose missing checks.
 
 ## Language
 
