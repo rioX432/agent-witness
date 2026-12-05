@@ -4,12 +4,12 @@
 [![Release](https://img.shields.io/github/v/release/rioX432/agent-witness)](https://github.com/rioX432/agent-witness/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 
-> The audit trail for AI coding agents — check what the agent *actually did*, not just what it *said* it did.
+> The local-first evidence trail for AI coding agents — inspect what was recorded, not just what the agent said it did.
 
 Your agent reports "done — tests pass, refactor complete." `agent-witness` records
-what the session actually did — every tool call, command, and its `ok` / `failed` /
-`no-result` outcome — so you can check that claim against the record instead of taking
-it on trust. And `digest` rolls every session into a per-project **delegation ledger**
+the tool calls, commands and outcomes its supported sources expose, so you can
+compare that claim against the record instead of taking it on trust. Missing or
+unknown evidence stays missing or unknown. And `digest` rolls every session into a per-project **delegation ledger**
 with token totals, so you can see where your agent time and quota actually went.
 
 `agent-witness init`, use Claude Code as usual, then `agent-witness report` for a
@@ -20,13 +20,14 @@ them. `agent-witness show` replays any session as a TUI timeline.
 `direct | observed | inferred`. Observation only: not a sandbox, not a security
 boundary (see SECURITY.md).
 
-**Status**: pre-v0.1, building in public. Not launched yet — interfaces and scope will change until v0.1.
+**Status**: pre-v0.1, building in public. Latest release: [v0.0.8](https://github.com/rioX432/agent-witness/releases/tag/v0.0.8) (2026-11-15). Claude Code and Codex hook recording are supported; Codex exit codes and usage have gaps. See the [roadmap](docs/ROADMAP.md) for the proposed evidence-infrastructure direction and release gates. Planned features are not shipped features.
 
 ## Quick Start
 
 ```bash
-agent-witness init            # register the recording hooks (once)
-# ... use Claude Code as usual ...
+agent-witness init            # register Claude Code hooks (once)
+agent-witness init --codex    # optional: register Codex hooks
+# ... use the configured agent as usual ...
 
 agent-witness show            # replay the latest session for this directory
 agent-witness report          # print a shareable markdown audit of it
@@ -120,8 +121,8 @@ flips to idle. We label that honestly rather than claim certainty (ADR-0002).
 **Positioning vs. abtop and usage dashboards:** `top`
 answers "what are my agents *doing* right now?" — project, the tool currently
 running, last activity, elapsed, event count. It is **not** a usage/cost meter.
-Token and spend aggregation is a deliberate Won't Do (see NON-GOALS.md): it would
-pull the tool toward a metrics dashboard and away from honest observation.
+Live token/spend metering is deliberately out of scope for `top`; retrospective
+usage totals are available in `digest` when a usage sidecar exists.
 
 **Watching several sessions at once?** agent-witness has no in-app split pane (a
 deliberate cut). Use an external multiplexer — tile `show --follow` panes in Cmux
@@ -129,12 +130,13 @@ or tmux. Recipe: [`docs/recipes/cmux.md`](docs/recipes/cmux.md).
 
 ## How it works
 
-Claude Code hooks (`SessionStart` / `UserPromptSubmit` / `PreToolUse` /
-`PostToolUse` / `Stop` / `SessionEnd`) pipe each event into
+Configured Claude Code and Codex hooks pipe supported events into
 `agent-witness emit`, which forwards it to a unix socket — or, when no daemon is
 running, writes straight to the JSONL store. **No daemon required**; `agent-witness
-watch` is optional. The raw hook payload is preserved verbatim next to every
-normalized event, so the record is always traceable to its evidence.
+watch` is optional. The raw hook payload is preserved alongside normalized events, except for
+explicitly disclosed omissions (e.g. waiting/permission signal text). Local raw
+records can contain secrets, and are not tamper-proof. See [SECURITY.md](SECURITY.md).
+A hook-reported `direct` event is not independent verification of side effects.
 
 A best-effort transcript adapter fills in what hooks never surface (assistant
 prose between tool calls) as `observed`-attribution events — disable with
@@ -174,10 +176,12 @@ the record:
 
 - the agent's **final message**, shown verbatim (the last `Stop` hook's
   `last_assistant_message`);
-- **test/build/lint commands** that were recorded, each with its observed status
-  (`ok` / `failed` / `no-result`);
-- a count of **unpaired calls** (`no-result`) — a failed Bash fires no completion
-  hook, so these are surfaced as *outcome not observed*, never as a failure;
+- **test/build/lint commands** that were recorded, with statuses including
+  `ok`, `failed`, `interrupted`, `completed (exit unknown)`, and `no-result`;
+- a count of **unpaired calls** (`no-result`) — outcome not observed, never
+  silently treated as failure or success. Codex completion hooks alone do not
+  establish exit success; real-session validation of newer failure/waiting hooks
+  remains open (#97);
 - **test files** written or edited (by path heuristic);
 - neutral **notes** that point at a tension without judging it — e.g. "the final
   message mentions tests, but no test-like command was recorded."
@@ -313,10 +317,17 @@ Prebuilt binaries are published for macOS (arm64, x86_64) and Linux (x86_64, arm
 
 ## v0.1 scope
 
-hooks receiver + JSONL session store + TUI timeline/replay + markdown report. See NON-GOALS.md for deliberate cuts.
+Reliable Claude Code/Codex capture and replay; local privacy, bounded storage,
+fast repository/task-oriented facts, and documented coverage. The existing TUI,
+JSON/Markdown reports and digest remain the daily surfaces. See
+[docs/ROADMAP.md](docs/ROADMAP.md) for prioritized issues, explicit gates and
+later research (task/run identity, revision-bound evidence, interoperability).
+See [NON-GOALS.md](NON-GOALS.md) for scope boundaries.
 
 ## Documentation
 
+- [docs/ROADMAP.md](docs/ROADMAP.md) — direction, release gates, issue map
+- [2026-12 research brief](docs/research/2026-12-05-agentic-engineering-evidence.md) — external research and design implications
 - [ARCHITECTURE.md](ARCHITECTURE.md) — event flow, workspace layout, honesty invariants
 - [CHANGELOG.md](CHANGELOG.md) — release history
 - [CONTRIBUTING.md](CONTRIBUTING.md) — dev setup, conventions, fixture rules
