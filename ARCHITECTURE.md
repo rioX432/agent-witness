@@ -59,7 +59,8 @@ crates/
     src/retention.rs    # store accounting + crash-safe session removal (rename to trash, delete)
     src/receiver.rs     # ingest orchestration: raw + normalized together
     src/selector.rs     # @last / @N / @project: / @live: / id-prefix resolution
-    src/liveness.rs     # pure "is this session running?" rule (store scan only)
+    src/liveness.rs     # pure "is this session running?" rule (store scan only); inferred stale_wait label
+    src/health.rs       # pure capture-health helpers: raw-input classes, per-session recording gaps
     src/transcript/     # versioned best-effort transcript adapter (transcript_v1)
   agent-witness/      # binary: CLI (clap derive) + ratatui TUI
     src/init.rs         # settings.json hooks registration (idempotent, merge-safe, backup)
@@ -72,6 +73,7 @@ crates/
     src/export.rs       # explicit session export, minimized by default
     src/watch.rs        # unix socket server daemon
     src/ls.rs           # session table (+ --live filter, STATE column)
+    src/doctor.rs       # read-only capture-health check (hook config, store, socket probe, coverage)
     src/tui.rs          # timeline view (show), detail pane, follow mode
     src/top.rs          # htop-like resident view of live sessions
     src/pick.rs         # interactive session picker (show --pick)

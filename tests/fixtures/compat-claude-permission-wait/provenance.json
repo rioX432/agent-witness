@@ -1,0 +1,16 @@
+{
+  "scenario": "compat-claude-permission-wait",
+  "provenance": "synthetic",
+  "description": "Hand-written compatibility fixture derived from the hooks reference; not recorded from a live session. PreToolUse then PermissionRequest; no decision follows.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://code.claude.com/docs/en/hooks",
+  "contract_verified_on": "2026-12-11",
+  "sanitized_by": "Hand-authored placeholders; verified by fixtures_lint.rs.",
+  "event_count": 3,
+  "event_sequence": [
+    "SessionStart(source=startup)",
+    "PreToolUse(Bash)",
+    "PermissionRequest(Bash)"
+  ],
+  "notes": "The session is waiting:permission; past the stale-wait threshold it is labelled stale_wait (inferred), never ended. Text, commands and ids are synthetic."
+}

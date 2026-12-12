@@ -51,6 +51,20 @@ placed after the main `Stop`; that ordering is chosen to pin the final-message
 rule, not observed. The Codex fixture's Bash call has no `agent_id` because the
 Codex docs list none on tool hooks. No subagent run was captured.
 
+`compat-claude-*` and `compat-codex-*` (issue #97) are **synthetic**
+compatibility fixtures, hand-written from the
+[Claude hooks reference](https://code.claude.com/docs/en/hooks) and the
+[Codex hooks reference](https://learn.chatgpt.com/docs/hooks) (checked
+2026-12-11). They cover success, non-zero exit, interrupt, permission wait,
+permission deny (Claude Code only: Codex documents no hook after a denial),
+graceful stop, abrupt death, resume, and one unmapped-hook case. Each
+`provenance.json` says what the scenario assumes and what was not verified,
+for example whether a current Claude Code sends `PostToolUseFailure` for a
+non-zero Bash exit, and whether either agent keeps the same `session_id` on
+resume. `crates/agent-witness/tests/compat_matrix.rs` runs them;
+`fixtures_lint.rs` checks they are labelled synthetic. No compat scenario was
+captured.
+
 ## Scenarios
 
 | Directory | Flow | Why it matters |
@@ -63,6 +77,7 @@ Codex docs list none on tool hooks. No subagent run was captured.
 | `claude-subagent/` | **Synthetic**: two workers, one finishing after the main `Stop` | A worker's report is never the session's final message (issue #90) |
 | `codex-subagent/` | **Synthetic**: one worker around an unattributed Bash call | Subagent hooks map instead of becoming `error` events; no inferred attribution |
 | `codex-completed/` | **Synthetic**: successful and failing `cargo test`, both with `PostToolUse` | Codex hooks establish completion, never success; both commands remain `completed` |
+| `compat-claude-*/`, `compat-codex-*/` | **Synthetic**: one lifecycle scenario per directory (see above) | Missing result vs failure, direct vs inferred state, unknown hook vs ignored event (issue #97) |
 
 ## Transcript fixture (issue #4)
 

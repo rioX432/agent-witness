@@ -301,7 +301,7 @@ fn render_list(frame: &mut Frame, app: &TopApp, area: Rect) {
                 Style::default()
             };
             let age = row.activity.age_ms.map(format_duration_ms).unwrap_or_else(|| ABSENT.to_string());
-            let state = row.activity.state.label();
+            let state = row.activity.display_label();
             ListItem::new(vec![Line::from(text), Line::from(format!("  {state:<STATE_WIDTH$} {age} (inferred)"))]).style(style)
         })
         .collect();
@@ -447,6 +447,7 @@ mod tests {
                 since_ms: Some(NOW),
                 age_ms: Some(1_000),
                 attribution: Attribution::Inferred,
+                stale_wait: None,
             },
         }
     }

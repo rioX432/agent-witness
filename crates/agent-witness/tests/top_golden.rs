@@ -120,6 +120,7 @@ fn activity(age_ms: i64) -> agent_witness_core::Activity {
         since_ms: Some(BASE_TS),
         age_ms: Some(age_ms),
         attribution: agent_witness_core::Attribution::Inferred,
+        stale_wait: None,
     }
 }
 

@@ -126,6 +126,42 @@ async fn minimal_emit_never_reaches_the_daemon_and_stores_no_canary() {
     assert_eq!(outcome, EmitOutcome::Forwarded);
 }
 
+#[tokio::test]
+async fn minimal_emit_of_invalid_utf8_stays_local_minimized_and_marked_lossy() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let socket = tmp.path().join("witness.sock");
+    let root = tmp.path().join("sessions");
+    let connections = fake_daemon(&socket);
+    let mut bytes = format!(
+        r#"{{"session_id":"lossy-min","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"t1","tool_input":{{"command":"echo {CANARY} "#
+    )
+    .into_bytes();
+    bytes.push(0xff);
+    bytes.extend_from_slice(br#""}}"#);
+
+    let outcome = emit::run_emit_bytes(
+        &socket,
+        &root,
+        bytes,
+        TRANSCRIPT_ENABLED,
+        None,
+        CaptureProfile::Minimal,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome, EmitOutcome::Fallback);
+    assert_eq!(connections.load(Ordering::SeqCst), 0);
+    assert!(!dir_text(&root).contains(CANARY));
+    let raw = SessionStore::new(&root)
+        .read_raw("lossy-min")
+        .unwrap()
+        .records;
+    assert_eq!(raw.len(), 1);
+    assert!(raw[0].lossy_utf8);
+    assert_eq!(raw[0].capture.as_deref(), Some("minimal-v1"));
+}
+
 fn record(root: &Path, profile: CaptureProfile, transcript: &Path) -> SessionStore {
     let store = SessionStore::new(root);
     let mut rx = Receiver::with_capture_profile(store.clone(), profile);
