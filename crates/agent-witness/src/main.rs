@@ -10,7 +10,7 @@ use agent_witness::init::{self, InitOutcome, InitReport};
 use agent_witness::report::{self, JsonExporter, MarkdownExporter, SessionExporter};
 use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
-use agent_witness::{digest, emit, inventory, ls, paths, pick, top, tui, watch};
+use agent_witness::{digest, emit, inventory, ls, paths, pick, summary, top, tui, watch};
 use agent_witness_core::{
     collect_summaries, resolve, AgentIdentity, AgentName, Clock, SessionStore, SystemClock,
     DEFAULT_LIVE_WINDOW_MS,
@@ -399,8 +399,17 @@ async fn main() -> Result<()> {
             let mode =
                 digest::window_mode_from_flags(args.today, args.week, args.since.as_deref())?;
             let since_ms = digest::window_since_ms(mode, now_ms);
-            let inputs = digest::collect_session_inputs(&store)?;
-            let report = digest::build_digest(&inputs, now_ms, since_ms, mode);
+            // Fresh `summary.json` sidecars skip re-reading event logs (#87);
+            // anything else is read in full and its sidecar rebuilt.
+            let (sessions, sidecars) = summary::collect_digest_sessions(&store, true)?;
+            if sidecars.corrupt > 0 {
+                eprintln!(
+                    "agent-witness: {} unreadable summary sidecar(s); those sessions were \
+                     read from events.jsonl instead",
+                    sidecars.corrupt
+                );
+            }
+            let report = digest::build_digest_from_sessions(&sessions, now_ms, since_ms, mode);
             let rendered = if args.json {
                 digest::to_json(&report)?
             } else {

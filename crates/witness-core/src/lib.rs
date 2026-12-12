@@ -28,7 +28,7 @@ pub use event::{
     effective_agent, infer_agent_from_transcript, session_agent, AgentBasis, AgentEvent,
     AgentIdentity, AgentName, Attribution, EventKind, Source, CONFIDENCE_CERTAIN, SCHEMA_VERSION,
 };
-pub use hooks::{normalize, NormalizeError, UNKNOWN_SESSION};
+pub use hooks::{normalize, NormalizeError, FIELD_AGENT_ID, FIELD_AGENT_TYPE, UNKNOWN_SESSION};
 pub use liveness::{
     event_activity, is_live, Activity, ActivityState, LivenessInputs, DEFAULT_LIVE_WINDOW_MS,
 };
@@ -37,7 +37,8 @@ pub use selector::{
     collect_summaries, resolve, summarize, Resolution, SelectorError, SessionSummary,
 };
 pub use store::{
-    RawRead, RawRecord, SessionMeta, SessionRead, SessionStore, SessionWriter, StoreError,
+    FileFingerprint, RawRead, RawRecord, SessionMeta, SessionRead, SessionStore, SessionWriter,
+    SourceFingerprint, StoreError,
 };
 pub use transcript::{
     aggregate_transcript_usage, parse_transcript, ModelUsage, SessionUsage, TranscriptRead,

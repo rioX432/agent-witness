@@ -18,7 +18,8 @@ them. `agent-witness show` replays any session as a TUI timeline.
 
 **We record what we saw, not what we guess** — every event is labeled
 `direct | observed | inferred`. Observation only: not a sandbox, not a security
-boundary (see SECURITY.md).
+boundary (see SECURITY.md). How strong each of these claims is, and what the
+local store holds: [docs/claims.md](docs/claims.md).
 
 **Status**: pre-v0.1, building in public. Latest release: [v0.0.8](https://github.com/rioX432/agent-witness/releases/tag/v0.0.8) (2026-11-15). Claude Code and Codex hook recording are supported; Codex exit codes and usage have gaps. See the [roadmap](docs/ROADMAP.md) for the proposed evidence-infrastructure direction and release gates. Planned features are not shipped features.
 
@@ -264,6 +265,11 @@ status (`ok` / `failed` / `no-result` — the cross-session roll-up of the
 per-model token totals. The window flags are mutually exclusive; the header
 states the exact bounds (e.g. `UTC today, 2026-07-11 00:00:00Z to 2026-07-11
 14:32:10Z`).
+
+To stay fast on large stores, `digest` keeps a derived `summary.json` per session
+and re-reads a session's `events.jsonl` only when that sidecar is missing, from
+another version, or no longer matches the log on disk; the first run on an older
+store rebuilds them. The output is the same either way.
 
 **Facts only — judgments live elsewhere (deliberately).** The digest reports
 counts, durations, and token totals and makes **no** claim about efficiency,

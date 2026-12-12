@@ -202,6 +202,8 @@ fn required_scenarios_present() {
         "session-with-failure",
         "codex-completed",
         "claude-tool-failure",
+        "claude-subagent",
+        "codex-subagent",
     ] {
         assert!(
             names.iter().any(|n| n == required),
@@ -258,6 +260,13 @@ fn hook_payloads_have_expected_fields() {
                 "UserPromptSubmit" => &["prompt"],
                 "Stop" => &["stop_hook_active"],
                 "SessionStart" => &["source"],
+                "SubagentStart" => &["agent_id", "agent_type"],
+                "SubagentStop" => &[
+                    "agent_id",
+                    "agent_type",
+                    "stop_hook_active",
+                    "last_assistant_message",
+                ],
                 _ => &[],
             };
             for field in extra {
@@ -304,6 +313,31 @@ fn failure_hook_fixture_is_explicitly_synthetic_and_doc_derived() {
         provenance["event_count"].as_u64().unwrap() as usize,
         hooks.len()
     );
+}
+
+#[test]
+fn subagent_fixtures_are_explicitly_synthetic_and_doc_derived() {
+    for (scenario, source) in [
+        (
+            "claude-subagent",
+            "https://code.claude.com/docs/en/hooks#subagentstop",
+        ),
+        ("codex-subagent", "https://learn.chatgpt.com/docs/hooks"),
+    ] {
+        let path = fixtures_root().join(scenario);
+        let provenance: Value =
+            serde_json::from_str(&fs::read_to_string(path.join("provenance.json")).unwrap())
+                .unwrap();
+        assert_eq!(provenance["provenance"], "synthetic", "{scenario}");
+        assert_eq!(provenance["contract_source"], source, "{scenario}");
+        assert!(provenance.get("captured_with").is_none(), "{scenario}");
+        let hooks = load_lines(&path.join("hooks.jsonl"));
+        assert_eq!(
+            provenance["event_count"].as_u64().unwrap() as usize,
+            hooks.len(),
+            "{scenario}"
+        );
+    }
 }
 
 /// The sanitization gate: no real paths, usernames, secrets, or raw ids.

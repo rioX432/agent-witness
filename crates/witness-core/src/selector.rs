@@ -178,11 +178,17 @@ pub fn summarize(id: &str, created_ts: Option<i64>, events: &[AgentEvent]) -> Se
     // after the `Stop`/`SessionEnd` record that triggered them, so keying on
     // the raw last line would let an `observed` transcript event mask a
     // directly observed turn end / session end.
+    // A worker finishing describes the worker, not the root turn, so a
+    // `SubagentStop` that arrives after the session's own `Stop` does not mask
+    // it (#90). Other hook events a background worker sends after that `Stop`
+    // (a tool call, say) still count: the session is doing work, so it reads
+    // as running. This matches `liveness::event_activity`.
     let last_hook_kind = events
         .iter()
         .rev()
-        .find(|e| e.source == Source::Hooks)
-        .map(|e| e.kind);
+        .filter(|e| e.source == Source::Hooks && e.kind != EventKind::SubagentStop)
+        .map(|e| e.kind)
+        .next();
     let last_is_stop = last_hook_kind == Some(EventKind::Stop);
     let last_is_session_end = last_hook_kind == Some(EventKind::SessionEnd);
     SessionSummary {
@@ -476,6 +482,18 @@ mod tests {
         assert_eq!(s.last_event_ts, Some(4));
         assert_eq!(s.recency_ms(), 4);
         assert_eq!(s.started_ms(), Some(0));
+    }
+
+    #[test]
+    fn late_subagent_stop_does_not_mask_the_root_stop() {
+        let events = vec![
+            event(1, EventKind::SubagentStart, Some("/a/proj")),
+            event(2, EventKind::Stop, Some("/a/proj")),
+            event(3, EventKind::SubagentStop, Some("/a/proj")),
+        ];
+        let s = summarize("sess", Some(0), &events);
+        assert!(s.last_is_stop, "a worker finishing is not root activity");
+        assert_eq!(s.last_event_ts, Some(3));
     }
 
     #[test]

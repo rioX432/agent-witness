@@ -70,7 +70,9 @@ pub fn event_activity(event: &AgentEvent) -> Option<ActivityState> {
             _ => return None,
         },
         EventKind::Stop | EventKind::SessionEnd | EventKind::Interrupt => ActivityState::Idle,
-        EventKind::Error => return None,
+        // A worker finishing says nothing about the root turn: a background
+        // subagent can stop after the session's own `Stop` (issue #90).
+        EventKind::Error | EventKind::SubagentStop => return None,
         _ => ActivityState::Running,
     })
 }
@@ -433,6 +435,8 @@ mod tests {
             signal(200, EventKind::Notification, Some("auth_success")),
             signal(201, EventKind::Notification, None),
             signal(202, EventKind::Error, None),
+            // A worker finishing is not the root resuming (issue #90).
+            signal(203, EventKind::SubagentStop, None),
         ] {
             assert_eq!(event_activity(&ignored), None);
             let events = [signal(WAIT_TS, EventKind::PermissionRequest, None), ignored];

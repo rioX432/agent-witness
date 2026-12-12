@@ -42,6 +42,15 @@ No real permission decision or live waiting behavior was captured. Text in
 these hook inputs is a privacy-test sentinel: ingestion keeps signal metadata
 only and discloses omitted source fields in `raw.jsonl`.
 
+`claude-subagent` and `codex-subagent` (issue #90) are **synthetic**,
+hand-written from the [Claude hooks reference](https://code.claude.com/docs/en/hooks#subagentstop)
+and [Codex hooks reference](https://learn.chatgpt.com/docs/hooks). The Claude
+fixture has one foreground and one background worker, worker tool calls tagged
+with `agent_id` / `agent_type`, and the background worker's `SubagentStop`
+placed after the main `Stop`; that ordering is chosen to pin the final-message
+rule, not observed. The Codex fixture's Bash call has no `agent_id` because the
+Codex docs list none on tool hooks. No subagent run was captured.
+
 ## Scenarios
 
 | Directory | Flow | Why it matters |
@@ -51,6 +60,8 @@ only and discloses omitted source fields in `raw.jsonl`.
 | `session-multiturn/` | Two turns in one session (turn 2 resumed via `--continue`): write then edit a file | Liveness canary (issue #23): a `Stop` at index 4 is followed by more events, proving `Stop` fires per-turn, not per-session |
 | `session-flagged/` | **Synthetic**: `git push --force` then `rm -rf ~/` | Destructive-command flagging (issue #48): report's flags section, severity-sorted (critical `rm -rf ~/` above warning force-push) |
 | `claude-tool-failure/` | **Synthetic**: paired Bash failure and abort-shaped failure | Explicit `failed` and `interrupted`, with no inferred exit code |
+| `claude-subagent/` | **Synthetic**: two workers, one finishing after the main `Stop` | A worker's report is never the session's final message (issue #90) |
+| `codex-subagent/` | **Synthetic**: one worker around an unattributed Bash call | Subagent hooks map instead of becoming `error` events; no inferred attribution |
 | `codex-completed/` | **Synthetic**: successful and failing `cargo test`, both with `PostToolUse` | Codex hooks establish completion, never success; both commands remain `completed` |
 
 ## Transcript fixture (issue #4)

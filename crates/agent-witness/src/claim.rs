@@ -15,7 +15,7 @@
 //! reducing and pointing at a tension is in scope; the verdict is delegated to
 //! the reader (and, at scale, to a future agent layer — never the CLI).
 
-use agent_witness_core::{AgentEvent, AgentIdentity, Attribution, EventKind};
+use agent_witness_core::{AgentEvent, AgentIdentity, Attribution, EventKind, FIELD_AGENT_ID};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -114,14 +114,19 @@ pub fn test_command_runs(events: &[AgentEvent]) -> Vec<TestCommandRun> {
     collect_test_commands(&build_timeline(events))
 }
 
-/// The last `Stop` event's `last_assistant_message`, if any is a non-empty string.
-/// `Stop` fires per turn, so the final one before session end is the session's
-/// final word (ADR-0005).
+/// The last root `Stop` event's `last_assistant_message`, if any is a non-empty
+/// string. `Stop` fires per turn, so the final one before session end is the
+/// session's final word (ADR-0005).
+///
+/// A worker never speaks for the session (issue #90): `SubagentStop` is a
+/// separate kind, and a `Stop` that carries an `agent_id` (fired inside a
+/// subagent or teammate) is skipped as well. The second guard is defensive —
+/// no supported agent is documented to send one.
 fn last_final_message(events: &[AgentEvent]) -> Option<String> {
     events
         .iter()
         .rev()
-        .filter(|e| e.kind == EventKind::Stop)
+        .filter(|e| e.kind == EventKind::Stop && e.payload.get(FIELD_AGENT_ID).is_none())
         .find_map(|e| {
             e.payload
                 .get(FIELD_LAST_MESSAGE)
@@ -350,6 +355,55 @@ mod tests {
         let cvr = build(&events).unwrap();
         // The LAST Stop wins, verbatim.
         assert_eq!(cvr.final_message.as_deref(), Some("done, tests pass"));
+    }
+
+    #[test]
+    fn subagent_stop_message_is_never_the_session_final_message() {
+        // A background worker reports after the root turn ended.
+        let events = vec![
+            ev(
+                1,
+                EventKind::SubagentStart,
+                json!({"agent_id": "agent-a", "agent_type": "Explore"}),
+            ),
+            ev(
+                2,
+                EventKind::Stop,
+                json!({"last_assistant_message": "root: done"}),
+            ),
+            ev(
+                3,
+                EventKind::SubagentStop,
+                json!({
+                    "agent_id": "agent-a",
+                    "agent_type": "Explore",
+                    "last_assistant_message": "worker: all tests pass"
+                }),
+            ),
+        ];
+        let cvr = build(&events).unwrap();
+        assert_eq!(cvr.final_message.as_deref(), Some("root: done"));
+    }
+
+    #[test]
+    fn only_worker_messages_leave_no_final_message() {
+        let events = vec![
+            call(1, "Bash", "t1", json!({"command": "cargo test"})),
+            result(2, "Bash", "t1"),
+            ev(
+                3,
+                EventKind::SubagentStop,
+                json!({"agent_id": "agent-a", "last_assistant_message": "worker report"}),
+            ),
+            // Defensive: a Stop tagged with a worker id is not the root's word.
+            ev(
+                4,
+                EventKind::Stop,
+                json!({"agent_id": "agent-b", "last_assistant_message": "teammate report"}),
+            ),
+        ];
+        let cvr = build(&events).unwrap();
+        assert_eq!(cvr.final_message, None);
     }
 
     #[test]
