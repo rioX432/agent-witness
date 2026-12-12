@@ -1,0 +1,909 @@
+{
+  "schema": "agent-witness.evidence.v0",
+  "experimental": true,
+  "content": "minimized",
+  "notice": "Ids, references, statuses, times, counts and digests only: no prompt, command text, command output, final-message text or artifact content. Relative artifact paths, check ids and attestation source labels are kept and can be sensitive.",
+  "scope": "Experimental (ADR-0012). Statuses say whether evidence exists for this revision and where it came from, never whether the change is correct. Observed runs carry no revision and are never matching; an exit code of 0 is not a pass. Attestation sources are declared by whoever wrote them, not authenticated. Nothing here is enforced.",
+  "subject": {
+    "kind": "task",
+    "task_id": "task-evidence",
+    "skipped_sessions": 0
+  },
+  "revision": {
+    "status": "observed",
+    "basis": "repo_flag",
+    "scheme": "aw-worktree-v0",
+    "observed_at": "bundle_build",
+    "head": "5bff0211e8823ed5ff83f9d62de41e8c5d5e7041",
+    "head_tree": "f12fd5b68b10825da3d9cfe711c623175d7295d9",
+    "dirty": false,
+    "modified": 0,
+    "deleted": 0,
+    "untracked": 0,
+    "unreadable": 0,
+    "paths": 2,
+    "worktree_digest": "sha256:b8c733a6a64ec37c68e5fc1d0cae6e1e93193ce4778b677ced0c9e06e01f66b7"
+  },
+  "criteria": {
+    "source": "declared_file",
+    "file_sha256": "sha256:52242a9db7f13fcb119a3bc7d1f380a03f6ce8706ba05d134f1e7dfe3eb2895d",
+    "items": [
+      {
+        "id": "AC-1",
+        "checks": [
+          "unit",
+          "lint"
+        ],
+        "status": "stale_revision"
+      },
+      {
+        "id": "AC-2",
+        "checks": [
+          "build",
+          "integration"
+        ],
+        "status": "mismatch"
+      },
+      {
+        "id": "AC-3",
+        "checks": [
+          "e2e"
+        ],
+        "status": "missing"
+      },
+      {
+        "id": "AC-4",
+        "checks": [
+          "unit"
+        ],
+        "status": "matching"
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "session_ref": "aw:v1:evidence-s1",
+      "session_id": "evidence-s1",
+      "agent": {
+        "name": "claude-code",
+        "basis": "configured"
+      },
+      "context_status": "declared",
+      "declared": [
+        {
+          "task_id": "task-evidence",
+          "run_id": "run-1"
+        }
+      ],
+      "first_ts": 1796115600000,
+      "last_ts": 1796116560000,
+      "event_count": 17,
+      "skipped_lines": 0,
+      "minimal_capture_events": 0,
+      "events_prefix": {
+        "bytes": 5962,
+        "sha256": "sha256:ad951ea5139f7c3f307205bfdde66fbc50d6d3ca0d08e4fa0fcac9233b06d1a8"
+      }
+    },
+    {
+      "session_ref": "aw:v1:evidence-s2",
+      "session_id": "evidence-s2",
+      "agent": {
+        "name": "codex",
+        "basis": "configured"
+      },
+      "context_status": "declared",
+      "declared": [
+        {
+          "task_id": "task-evidence",
+          "run_id": "run-2"
+        }
+      ],
+      "first_ts": 1796116800000,
+      "last_ts": 1796116920000,
+      "event_count": 3,
+      "skipped_lines": 0,
+      "minimal_capture_events": 0,
+      "events_prefix": {
+        "bytes": 974,
+        "sha256": "sha256:bdf571a0e95c3215c93388d97706d3af5954c79fba6906962364609abd05640e"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "check_id": "unit",
+      "declared": true,
+      "command_sha256": "sha256:0031fd18feb55b6b493544de1976b438eeac0b2d1278821b9e4e8eb07e8cf503",
+      "status": "matching",
+      "reason": "attested_pass_at_revision",
+      "observed": [
+        {
+          "session_ref": "aw:v1:evidence-s1",
+          "call_ref": "aw:v1:evidence-s1#raw-4",
+          "result_ref": "aw:v1:evidence-s1#raw-5",
+          "ts": 1796115840000,
+          "result_ts": 1796115900000,
+          "attribution": "direct",
+          "hook_outcome": "ok",
+          "outcome_source": "hook",
+          "exit_code": null,
+          "exit_source": null,
+          "followed_by_edit": "aw:v1:evidence-s1#raw-8",
+          "status": "stale_revision",
+          "reason": "recorded_edit_after_run"
+        },
+        {
+          "session_ref": "aw:v1:evidence-s2",
+          "call_ref": "aw:v1:evidence-s2#raw-1",
+          "result_ref": "aw:v1:evidence-s2#raw-2",
+          "ts": 1796116860000,
+          "result_ts": 1796116920000,
+          "attribution": "direct",
+          "hook_outcome": "completed",
+          "outcome_source": "hook",
+          "exit_code": 0,
+          "exit_source": "codex_rollout",
+          "followed_by_edit": null,
+          "status": "unknown",
+          "reason": "revision_not_recorded"
+        }
+      ],
+      "attested": [
+        {
+          "attestation": 0,
+          "source": {
+            "kind": "verifier",
+            "id": "local-rerun"
+          },
+          "result": "passed",
+          "revision": {
+            "git_commit": "5bff0211e8823ed5ff83f9d62de41e8c5d5e7041",
+            "git_tree": "f12fd5b68b10825da3d9cfe711c623175d7295d9",
+            "worktree_digest": "sha256:b8c733a6a64ec37c68e5fc1d0cae6e1e93193ce4778b677ced0c9e06e01f66b7"
+          },
+          "ts": "2026-12-01T12:00:00Z",
+          "status": "matching",
+          "reason": "attested_pass_at_revision"
+        }
+      ]
+    },
+    {
+      "check_id": "lint",
+      "declared": true,
+      "command_sha256": "sha256:1bf9c3f641187673eed6556f144734d424d3f1f364ff095d548a72892acc58ac",
+      "status": "stale_revision",
+      "reason": "evidence_for_other_revision_only",
+      "observed": [
+        {
+          "session_ref": "aw:v1:evidence-s1",
+          "call_ref": "aw:v1:evidence-s1#raw-6",
+          "result_ref": "aw:v1:evidence-s1#raw-7",
+          "ts": 1796115960000,
+          "result_ts": 1796116020000,
+          "attribution": "direct",
+          "hook_outcome": "ok",
+          "outcome_source": "hook",
+          "exit_code": null,
+          "exit_source": null,
+          "followed_by_edit": "aw:v1:evidence-s1#raw-8",
+          "status": "stale_revision",
+          "reason": "recorded_edit_after_run"
+        }
+      ],
+      "attested": [
+        {
+          "attestation": 1,
+          "source": {
+            "kind": "ci",
+            "id": "github-actions/run-41"
+          },
+          "result": "passed",
+          "revision": {
+            "git_commit": "e6cb2f2fc3bcf16c1c0280d7545c4ab9de045482"
+          },
+          "ts": "2026-12-01T11:00:00Z",
+          "status": "stale_revision",
+          "reason": "revision_differs"
+        }
+      ]
+    },
+    {
+      "check_id": "build",
+      "declared": true,
+      "command_sha256": "sha256:63ebb6266662bc0c1765c716ccc993d5bcf965f13ac3bd1322d739bafdee58a1",
+      "status": "matching",
+      "reason": "attested_pass_at_revision",
+      "observed": [
+        {
+          "session_ref": "aw:v1:evidence-s1",
+          "call_ref": "aw:v1:evidence-s1#raw-10",
+          "result_ref": "aw:v1:evidence-s1#raw-11",
+          "ts": 1796116200000,
+          "result_ts": 1796116260000,
+          "attribution": "direct",
+          "hook_outcome": "ok",
+          "outcome_source": "hook",
+          "exit_code": null,
+          "exit_source": null,
+          "followed_by_edit": null,
+          "status": "unknown",
+          "reason": "revision_not_recorded"
+        }
+      ],
+      "attested": [
+        {
+          "attestation": 3,
+          "source": {
+            "kind": "ci",
+            "id": "github-actions/run-42"
+          },
+          "result": "passed",
+          "revision": {
+            "git_tree": "f12fd5b68b10825da3d9cfe711c623175d7295d9"
+          },
+          "ts": "2026-12-01T11:00:00Z",
+          "status": "matching",
+          "reason": "attested_pass_at_revision"
+        }
+      ]
+    },
+    {
+      "check_id": "integration",
+      "declared": true,
+      "command_sha256": null,
+      "status": "mismatch",
+      "reason": "attested_failure_at_revision",
+      "observed": [],
+      "attested": [
+        {
+          "attestation": 2,
+          "source": {
+            "kind": "ci",
+            "id": "github-actions/run-42"
+          },
+          "result": "failed",
+          "revision": {
+            "git_commit": "5bff0211e8823ed5ff83f9d62de41e8c5d5e7041"
+          },
+          "ts": "2026-12-01T11:00:00Z",
+          "status": "mismatch",
+          "reason": "attested_failure_at_revision"
+        }
+      ]
+    },
+    {
+      "check_id": "e2e",
+      "declared": true,
+      "command_sha256": null,
+      "status": "missing",
+      "reason": "no_evidence",
+      "observed": [],
+      "attested": []
+    },
+    {
+      "check_id": "docs",
+      "declared": false,
+      "command_sha256": null,
+      "status": "matching",
+      "reason": "attested_pass_at_revision",
+      "observed": [],
+      "attested": [
+        {
+          "attestation": 4,
+          "source": {
+            "kind": "ci",
+            "id": "github-actions/run-42"
+          },
+          "result": "passed",
+          "revision": {
+            "git_commit": "5bff0211e8823ed5ff83f9d62de41e8c5d5e7041"
+          },
+          "ts": "2026-12-01T11:00:00Z",
+          "status": "matching",
+          "reason": "attested_pass_at_revision"
+        }
+      ]
+    }
+  ],
+  "observed_unmatched": [
+    {
+      "session_ref": "aw:v1:evidence-s1",
+      "call_ref": "aw:v1:evidence-s1#raw-12",
+      "ts": 1796116320000,
+      "kind": "test",
+      "hook_outcome": "ok",
+      "classification": "heuristic"
+    }
+  ],
+  "claims": [
+    {
+      "session_ref": "aw:v1:evidence-s1",
+      "claim_ref": "aw:v1:evidence-s1#raw-16",
+      "ts": 1796116560000,
+      "kind": "final_message",
+      "attribution": "direct",
+      "text_sha256": "sha256:a217e962ece21ee0556b1ab2bd300cb21549646a0d6605e37793136d941af655",
+      "citations": [
+        {
+          "citation": "aw:v1:evidence-s1#raw-5",
+          "status": "resolves",
+          "reason": null
+        },
+        {
+          "citation": "aw:v1:evidence-s1#raw-7",
+          "status": "resolves",
+          "reason": null
+        },
+        {
+          "citation": "aw:v1:evidence-s1#raw-99",
+          "status": "missing_event",
+          "reason": "ref_not_found"
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "target/report.txt",
+      "source": "criteria_file",
+      "status": "present",
+      "size": 15,
+      "sha256": "sha256:54d696d04f431f3913b54b01002fd2d81a174f0ec6e9dc8494b58d3ee3265353"
+    }
+  ],
+  "attestations": {
+    "files": [
+      {
+        "file": "verifier.jsonl",
+        "sha256": "sha256:90638ab12cc16df8d2713bd5435d32243d289701c3a0f338b5747bf16b9c8dc9",
+        "records": 1,
+        "rejected": []
+      },
+      {
+        "file": "ci.jsonl",
+        "sha256": "sha256:cb1cab9807e8bfb194bb05a1e787d9b5ebc586b03803b3558a4ad44cae01d7e9",
+        "records": 4,
+        "rejected": [
+          {
+            "line": 4,
+            "reason": "invalid_shape"
+          }
+        ]
+      }
+    ],
+    "records": [
+      {
+        "index": 0,
+        "file": "verifier.jsonl",
+        "line": 1,
+        "record": {
+          "schema": "agent-witness.attestation.v0",
+          "check_id": "unit",
+          "result": "passed",
+          "revision": {
+            "git_commit": "5bff0211e8823ed5ff83f9d62de41e8c5d5e7041",
+            "git_tree": "f12fd5b68b10825da3d9cfe711c623175d7295d9",
+            "worktree_digest": "sha256:b8c733a6a64ec37c68e5fc1d0cae6e1e93193ce4778b677ced0c9e06e01f66b7"
+          },
+          "source": {
+            "kind": "verifier",
+            "id": "local-rerun"
+          },
+          "ts": "2026-12-01T12:00:00Z",
+          "evidence_refs": [
+            "aw:v1:evidence-s1#raw-4"
+          ]
+        },
+        "evidence_refs": [
+          {
+            "citation": "aw:v1:evidence-s1#raw-4",
+            "status": "resolves",
+            "reason": null
+          }
+        ]
+      },
+      {
+        "index": 1,
+        "file": "ci.jsonl",
+        "line": 1,
+        "record": {
+          "schema": "agent-witness.attestation.v0",
+          "check_id": "lint",
+          "result": "passed",
+          "revision": {
+            "git_commit": "e6cb2f2fc3bcf16c1c0280d7545c4ab9de045482"
+          },
+          "source": {
+            "kind": "ci",
+            "id": "github-actions/run-41"
+          },
+          "ts": "2026-12-01T11:00:00Z"
+        },
+        "evidence_refs": []
+      },
+      {
+        "index": 2,
+        "file": "ci.jsonl",
+        "line": 2,
+        "record": {
+          "schema": "agent-witness.attestation.v0",
+          "check_id": "integration",
+          "result": "failed",
+          "revision": {
+            "git_commit": "5bff0211e8823ed5ff83f9d62de41e8c5d5e7041"
+          },
+          "source": {
+            "kind": "ci",
+            "id": "github-actions/run-42"
+          },
+          "ts": "2026-12-01T11:00:00Z",
+          "evidence_refs": [
+            "aw:v1:evidence-s1#raw-404"
+          ]
+        },
+        "evidence_refs": [
+          {
+            "citation": "aw:v1:evidence-s1#raw-404",
+            "status": "missing_event",
+            "reason": "ref_not_found"
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "file": "ci.jsonl",
+        "line": 3,
+        "record": {
+          "schema": "agent-witness.attestation.v0",
+          "check_id": "build",
+          "result": "passed",
+          "revision": {
+            "git_tree": "f12fd5b68b10825da3d9cfe711c623175d7295d9"
+          },
+          "source": {
+            "kind": "ci",
+            "id": "github-actions/run-42"
+          },
+          "ts": "2026-12-01T11:00:00Z"
+        },
+        "evidence_refs": []
+      },
+      {
+        "index": 4,
+        "file": "ci.jsonl",
+        "line": 5,
+        "record": {
+          "schema": "agent-witness.attestation.v0",
+          "check_id": "docs",
+          "result": "passed",
+          "revision": {
+            "git_commit": "5bff0211e8823ed5ff83f9d62de41e8c5d5e7041"
+          },
+          "source": {
+            "kind": "ci",
+            "id": "github-actions/run-42"
+          },
+          "ts": "2026-12-01T11:00:00Z"
+        },
+        "evidence_refs": []
+      }
+    ]
+  },
+  "references": [
+    {
+      "role": "cited_by_attestation",
+      "ref": "aw:v1:evidence-s1#raw-4",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "cited_by_attestation",
+      "ref": "aw:v1:evidence-s1#raw-404",
+      "status": "missing_event",
+      "reason": "ref_not_found"
+    },
+    {
+      "role": "cited_by_claim",
+      "ref": "aw:v1:evidence-s1#raw-5",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "cited_by_claim",
+      "ref": "aw:v1:evidence-s1#raw-7",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "cited_by_claim",
+      "ref": "aw:v1:evidence-s1#raw-99",
+      "status": "missing_event",
+      "reason": "ref_not_found"
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-10",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-11",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-12",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-16",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-4",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-5",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-6",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-7",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s1#raw-8",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s2",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s2#raw-1",
+      "status": "resolves",
+      "reason": null
+    },
+    {
+      "role": "subject",
+      "ref": "aw:v1:evidence-s2#raw-2",
+      "status": "resolves",
+      "reason": null
+    }
+  ],
+  "unobserved": [
+    {
+      "code": "revision_not_recorded_per_event",
+      "detail": "No recorded event carries the repository revision, so an observed run is never matching and its exit code is never a pass."
+    },
+    {
+      "code": "edits_outside_recorded_tools",
+      "detail": "Edits made by commands or scripts are not seen; a run with no recorded edit after it may still be stale."
+    },
+    {
+      "code": "command_output_not_recorded",
+      "detail": "Command output and test results are not read; outcomes come from hooks, the Codex rollout or attestations only."
+    },
+    {
+      "code": "attestation_identity_unauthenticated",
+      "detail": "An attestation's source kind and id are declared by whoever wrote it."
+    }
+  ],
+  "chain": {
+    "scheme": "aw-chain-v0",
+    "algorithm": "sha256",
+    "entries": [
+      {
+        "seq": 0,
+        "kind": "header",
+        "key": "",
+        "digest": "sha256:965a30cb74ce98d73b216c8e4928e16f9a947650cedc693c5c0fbf9be2a28d84",
+        "link": "sha256:6825eebf07aeb5d015cf50a8cf720ea97a5dfc55d3c693d63e8f520a89815051"
+      },
+      {
+        "seq": 1,
+        "kind": "subject",
+        "key": "",
+        "digest": "sha256:3eb5a00e262897abb9b57dbb74b4d9c59fc6e3ce03f1843fcefef96f9357219a",
+        "link": "sha256:3959d5da0da433789545a195002866a9e2a6bc5bb322236722788fffde016c35"
+      },
+      {
+        "seq": 2,
+        "kind": "revision",
+        "key": "",
+        "digest": "sha256:59a35fbc6af3d243963d054bd649c2e09e8b0066ae7e42edb71c216ac8e07659",
+        "link": "sha256:e265a49a5bf22e1ac55d49b1e9854eb4c420c942cc4fc64d76a57463e6802fbc"
+      },
+      {
+        "seq": 3,
+        "kind": "criteria",
+        "key": "",
+        "digest": "sha256:3d72ee01be63818b65a1e91c267183ec9d56e726f2472e3908840d02dd3e16e7",
+        "link": "sha256:7a7156128324f28c7cf0f4a32ca710ac2dcfd22d000e824190d9e632cad0b692"
+      },
+      {
+        "seq": 4,
+        "kind": "session",
+        "key": "evidence-s1",
+        "digest": "sha256:a0795f71a07edd18474a19291aabcba2849744f9c38fa5d61e890229ed93b271",
+        "link": "sha256:22ef2349f236f54538b21ba42373025e0ad5b80aa5b050e3d58fdf532af6f2df"
+      },
+      {
+        "seq": 5,
+        "kind": "session",
+        "key": "evidence-s2",
+        "digest": "sha256:f310dd0432c9222eda5289824e32f591221fd6c788bbf6402b0d44151917f24d",
+        "link": "sha256:225a1c97695e90470375553c37a75fa21b2b504bab20782d937bb26e0b87e98d"
+      },
+      {
+        "seq": 6,
+        "kind": "check",
+        "key": "unit",
+        "digest": "sha256:d290aea5cd03952016e9e4f361ccf18623657efbdf3c5d29591cf3ad74141525",
+        "link": "sha256:1c8455f4086d9b6cfd78d978b770f90b17a73a8f4c0db570d6c710a635bc9adb"
+      },
+      {
+        "seq": 7,
+        "kind": "check",
+        "key": "lint",
+        "digest": "sha256:dd9405057b3061a494350a73a1cb718dcaaeada82c8c9714fcf8386b631addef",
+        "link": "sha256:99f934c8f117a6cadb42b738a10d895a0b04822299e0ce4061f9b03c490b3ac2"
+      },
+      {
+        "seq": 8,
+        "kind": "check",
+        "key": "build",
+        "digest": "sha256:d683e16466e9d684ee2439b0cd4d5578ffd6060bd13d58ca1da7e39b35a36bbe",
+        "link": "sha256:78e5645699951c862456feee042e783b5dbed91bfdf3bb511f426d67c950dab1"
+      },
+      {
+        "seq": 9,
+        "kind": "check",
+        "key": "integration",
+        "digest": "sha256:f80b0cffb82a09f04cf78b755b577f2b52f31478029b6e54ec064befb1c9162c",
+        "link": "sha256:caf53f4f43776a9c82b5e010ac4ba96643a5264f78a8440477644c33bcbfc753"
+      },
+      {
+        "seq": 10,
+        "kind": "check",
+        "key": "e2e",
+        "digest": "sha256:e19d86f501e3ee3502c6f3033cec224bf2eb4436c74fc7b9beb0d24f90d0f3be",
+        "link": "sha256:df99950d1196ec52fe355f71cef56df60fcb78cca297ceb02cad73259d935d6a"
+      },
+      {
+        "seq": 11,
+        "kind": "check",
+        "key": "docs",
+        "digest": "sha256:23d2ec8dcc46748f96022c116c01ce02df3a5e2cde9f44ac43d5fdb482b7f0b3",
+        "link": "sha256:fd206a3944b714d2ad0a7b86cc4919b9338e6edd0c868992c3d8cef309ab3141"
+      },
+      {
+        "seq": 12,
+        "kind": "observed_unmatched",
+        "key": "aw:v1:evidence-s1#raw-12",
+        "digest": "sha256:ea1f749c14c8bf3ff4a5c3983d36624436bbad11c81eb6465202bf4a3e1f9ad1",
+        "link": "sha256:21136f5858cb3e3f4d1a2423c62c75b8ac66753c423207f535adf7e2ee1e9e20"
+      },
+      {
+        "seq": 13,
+        "kind": "claim",
+        "key": "aw:v1:evidence-s1#raw-16",
+        "digest": "sha256:c9da9c22762d8e2340c389f65f2231a8bc2a43527b4bc9e6159d14f2d62e9888",
+        "link": "sha256:04c6bc7dcf84bb345852a6f9b3c969af90429a5700ce2b06d759d8b145108cd1"
+      },
+      {
+        "seq": 14,
+        "kind": "artifact",
+        "key": "target/report.txt",
+        "digest": "sha256:c7b195c4b178f573328ea1a652f2f948df04dcf743536346dcfbd6f529f99f45",
+        "link": "sha256:6fc88e339c66ea94561daf29875aa5729f81780940dfba098b64f926a14d3e02"
+      },
+      {
+        "seq": 15,
+        "kind": "attestation",
+        "key": "verifier.jsonl#1",
+        "digest": "sha256:7f85a4f8bce135647fce9e8e39d5474097bebd23b88452aa076dd5b4c4498c9c",
+        "link": "sha256:ce10bef2755d757c86ea19372553d844acd41ca0b18ee0b9f94ee38f0832e60d"
+      },
+      {
+        "seq": 16,
+        "kind": "attestation",
+        "key": "ci.jsonl#1",
+        "digest": "sha256:8b6c19d65e18d8580a2a416f1c4fa13603af96c09183afa03a0f888e669ac272",
+        "link": "sha256:1adf583f8488641a485fa527697f98a3fb8e84a1261230c1304cda13223a73e1"
+      },
+      {
+        "seq": 17,
+        "kind": "attestation",
+        "key": "ci.jsonl#2",
+        "digest": "sha256:540652b7f8a4fcb9cc2cc2a815ebb2cb1e60df87c817dc5afaab6891d19aa829",
+        "link": "sha256:cac14bd806583e892359a3c10e6f923508f40581064bc4bbf96a2239dbb76d0b"
+      },
+      {
+        "seq": 18,
+        "kind": "attestation",
+        "key": "ci.jsonl#3",
+        "digest": "sha256:308037809e303e114401b455f222e36f25ffb751c4d625c549dfd9ae459a5fb6",
+        "link": "sha256:90243a98589f47e4ae0f768abea765c34394cfdbb4281ee64dc8d7f11349528d"
+      },
+      {
+        "seq": 19,
+        "kind": "attestation",
+        "key": "ci.jsonl#5",
+        "digest": "sha256:c624c6092b8cf6343027eaf82385d714ae595c58471e199ef99fd316da581730",
+        "link": "sha256:f49873062a2b6ce8b51de0f01fe06fa253d1edd23cc8548e6857bc4910ae376c"
+      },
+      {
+        "seq": 20,
+        "kind": "reference",
+        "key": "cited_by_attestation#aw:v1:evidence-s1#raw-4",
+        "digest": "sha256:73b7c8cadd40dd5a6b592b5ea68c7f0fc5dc27986d206ce87a9e3c5fd063694c",
+        "link": "sha256:32922500c917cddad3ddcb7b4f972fd82938c969a71966cfa21365d494116dbe"
+      },
+      {
+        "seq": 21,
+        "kind": "reference",
+        "key": "cited_by_attestation#aw:v1:evidence-s1#raw-404",
+        "digest": "sha256:0357cb866a94affdae1aa6b7a8c3faebaf93edbcdd0b5ddb0bf18c98cb896cc2",
+        "link": "sha256:4bdf518d55996470438c14c19fa6f2f44006c22f33ee325d7c68c8886c79b62d"
+      },
+      {
+        "seq": 22,
+        "kind": "reference",
+        "key": "cited_by_claim#aw:v1:evidence-s1#raw-5",
+        "digest": "sha256:1a9b700635388d1441003e6a51d12579a293dc11ff9cd06d01f0b68a591018ba",
+        "link": "sha256:4004a4872b4c2fdce3073a81d2b97c00ca1ee60b9f224fa69fcf753206eb9130"
+      },
+      {
+        "seq": 23,
+        "kind": "reference",
+        "key": "cited_by_claim#aw:v1:evidence-s1#raw-7",
+        "digest": "sha256:0e3e6d5fce528b74b39c2cfd6a9b6182a18a9ee5956f39ba9aba571f63f754c6",
+        "link": "sha256:03e0be44aac43a65cb25964108ac20734ef2cd0e4a7f0d01a76da750189878cb"
+      },
+      {
+        "seq": 24,
+        "kind": "reference",
+        "key": "cited_by_claim#aw:v1:evidence-s1#raw-99",
+        "digest": "sha256:c26c12dfa5345c93db1ad5b961572f62d0ad21438dd23e26286ed0c234c1bede",
+        "link": "sha256:0225828bf5e43d9bc4a873fea24e5c02a527e1be9e3853c7ec186260f5061582"
+      },
+      {
+        "seq": 25,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1",
+        "digest": "sha256:14c342a480208b37b5ec95f341c72bfecb625b77f301cc3538f4c37584dfa9c5",
+        "link": "sha256:c8f71846ca458e415a357ceaed62ec6691bc8b49b72e9a93968d398954e8fa68"
+      },
+      {
+        "seq": 26,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-10",
+        "digest": "sha256:b6100cd7c8d659aa517ad501f3e332bbd6064784e0b20a0afc5e94bca2781304",
+        "link": "sha256:9bd57044bc35d26a3cfc32244758c60fbd45aa2536dcb33cfb10a3fcc95cf5e3"
+      },
+      {
+        "seq": 27,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-11",
+        "digest": "sha256:99d6f73481d07ffb700ec5b43f47719247063c9bcbb36b9324d04827543c9a14",
+        "link": "sha256:204e4f224b0c396897c33726b899197baf116475f8e1b9c362093200d7a3e635"
+      },
+      {
+        "seq": 28,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-12",
+        "digest": "sha256:3ee2bc6797dd87520206c173c0bf2f70322f998880a046937c8c3f778d4255a3",
+        "link": "sha256:df7a6bf8f77841fa6f74029a18faefc3bcd9d3d3c9310d837c377a736f37af0c"
+      },
+      {
+        "seq": 29,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-16",
+        "digest": "sha256:30471d8418b67e307249b28940a5cef7b3d7740aa74500ae2a64175caba8f111",
+        "link": "sha256:162150d3deeb1d3d78cf6f7e475c21ebbbe66b5ae7d4608839fc9e7f2d9345fc"
+      },
+      {
+        "seq": 30,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-4",
+        "digest": "sha256:b3a9e5247770ad73762b2d90fe933e829f8355b4352c4a270850c343aa4a2899",
+        "link": "sha256:3084cbf046ef408cb2386a67dfb1240867e188f070b8bb0143c9a1161eca28ce"
+      },
+      {
+        "seq": 31,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-5",
+        "digest": "sha256:62bf8350ad6c2da3c3bc28ba7193cb577773a8ca024d4060dbff0e8353dd6693",
+        "link": "sha256:0a3dffde3830d0f9f507291f323cbe3443b38f9f728f83540aef8592112bd0d9"
+      },
+      {
+        "seq": 32,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-6",
+        "digest": "sha256:da8dbc5a17d516091ccf7e1a261b6570d2c9a934a774f423cb491f995ef25159",
+        "link": "sha256:ee3d98682167d0d98f6a00d2ba01475803857b3db59524f9c682d8b9dac9ee6b"
+      },
+      {
+        "seq": 33,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-7",
+        "digest": "sha256:be19b3d7526d8d658d7ba81db438d08c2c1bb9b4e5415500e3b430f3efa67b11",
+        "link": "sha256:c90984f539f6a60c84ed1c393096c0980cf3dcfe8473a6102e07c70790535bc2"
+      },
+      {
+        "seq": 34,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s1#raw-8",
+        "digest": "sha256:f895c28fa92e6712b0ec66a8b8a2a89d8740a0aaa6c9ba1f428b019974e6af3e",
+        "link": "sha256:4da5b918c5a7bee26747dd164027131a6dee6e3584a5146e57e862016dc7d424"
+      },
+      {
+        "seq": 35,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s2",
+        "digest": "sha256:c5c49ca4819ef36d28d0ed31f6867827ebff4ca419ccafdc1e856bf3fdf3c76e",
+        "link": "sha256:e73cc9ab0637e4fb90ce4aae7062d73578ddbf2bd5c89207ecff87efc5089719"
+      },
+      {
+        "seq": 36,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s2#raw-1",
+        "digest": "sha256:682b587fe0f5ddbe45237ad81eebc82de45afe27c6a8716a95fc8758af47db38",
+        "link": "sha256:c72970811bd21a4fbba93ad4ebd5bebee293d0caee8bae984b55c7ce5bd7c44a"
+      },
+      {
+        "seq": 37,
+        "kind": "reference",
+        "key": "subject#aw:v1:evidence-s2#raw-2",
+        "digest": "sha256:4e5adc2fe4f245e90b43c0aa14a4fedf44f7cdd771a8c2f1414e11241ece1669",
+        "link": "sha256:2fb90a6a1aafc845a58a607b9cf63cb8006a275304eea119423eb36897cb35c7"
+      },
+      {
+        "seq": 38,
+        "kind": "attestation_files",
+        "key": "",
+        "digest": "sha256:0a5df804be4e66373ba3ef9f6b9f6755025acffdd6614de13f99fba96eba5d76",
+        "link": "sha256:2d1acd9dbc97268858c7b4f2104d75132e7757af3c24f582b3f39c245d70d184"
+      },
+      {
+        "seq": 39,
+        "kind": "unobserved",
+        "key": "",
+        "digest": "sha256:10dc53273097334ef7a883630928ab03e687591b66773158920d899edaf08e6a",
+        "link": "sha256:9862951319a2beef4ab3da6c6c4e570cc052f34929981a0e92a8b2348b3964ae"
+      }
+    ],
+    "head": "sha256:9862951319a2beef4ab3da6c6c4e570cc052f34929981a0e92a8b2348b3964ae",
+    "threat_model": "Detects a modified, reordered or removed anchored record in this bundle, and a changed head when compared with a head published elsewhere. Does not detect unrecorded or omitted actions, a bundle regenerated from a modified store, or tampering by a process running as the same user. Unsigned."
+  }
+}

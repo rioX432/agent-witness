@@ -11,8 +11,8 @@ use agent_witness::report::{self, JsonExporter, MarkdownExporter, SessionExporte
 use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
 use agent_witness::{
-    capture, citations, digest, digest_task, doctor, emit, export, inventory, ls, otlp, paths,
-    pick, prune, repo, summary, tasks, top, transcript, tui, watch,
+    capture, citations, digest, digest_task, doctor, emit, evidence, export, inventory, ls, otlp,
+    paths, pick, prune, repo, summary, tasks, top, transcript, tui, watch,
 };
 use agent_witness_core::{
     collect_summaries, resolve, AgentIdentity, AgentName, CaptureProfile, Clock, SessionStore,
@@ -97,6 +97,143 @@ enum Command {
     /// comes from AGENT_WITNESS_* variables seen by `emit` or from `bind`;
     /// sessions are never linked by time proximity.
     Tasks(TasksArgs),
+    /// Experimental: build a read-only, revision-bound evidence bundle for a
+    /// task (`task:<id>`) or session: declared criteria and checks, observed
+    /// runs, external attestations, claims, artifacts and a hash chain.
+    /// Statuses (matching / stale_revision / mismatch / missing / unknown)
+    /// describe evidence for a revision, never correctness. Nothing is run,
+    /// written or uploaded. Subcommands: attest, revision, verify.
+    Evidence(Box<EvidenceArgs>),
+}
+
+/// Arguments for `agent-witness evidence`.
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+struct EvidenceArgs {
+    #[command(subcommand)]
+    command: Option<EvidenceCommand>,
+    /// `task:<task-id>` for a declared task, or a session selector (id prefix,
+    /// `@last`, ...). Omit for the latest session for this directory.
+    target: Option<String>,
+    /// Criteria file (agent-witness.criteria.v0): declared acceptance criteria,
+    /// checks with optional exact commands, and artifact paths.
+    #[arg(long, value_name = "FILE")]
+    criteria: Option<std::path::PathBuf>,
+    /// Attestation file (agent-witness.attestation.v0 JSON lines) from a
+    /// verifier, CI, harness or person. Repeatable. Read as data; nothing in
+    /// it is executed. Its source identity is declared, not authenticated.
+    #[arg(long = "attestations", value_name = "FILE")]
+    attestations: Vec<std::path::PathBuf>,
+    /// Repository directory whose working tree the bundle describes. Git runs
+    /// only here, with this repository's own configuration (as when you run
+    /// git there). Without it git is not run and the revision is unavailable
+    /// (`repo_not_specified`); a recorded cwd is never used.
+    #[arg(long, value_name = "DIR")]
+    repo: Option<std::path::PathBuf>,
+    /// Artifact path relative to the repository, hashed (never included).
+    /// Repeatable.
+    #[arg(long = "artifact", value_name = "PATH")]
+    artifacts: Vec<String>,
+    /// Emit the bundle as JSON instead of Markdown (same data).
+    #[arg(long)]
+    json: bool,
+    /// Include each session's final message text (omitted by default).
+    #[arg(long)]
+    full: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum EvidenceCommand {
+    /// Print one validated attestation line (agent-witness.attestation.v0) to
+    /// stdout, for a verifier or CI to append to an attestation file.
+    Attest(Box<AttestArgs>),
+    /// Print the working-tree fingerprint (aw-worktree-v0) a bundle would
+    /// record, so a verifier can attest the same revision.
+    Revision(RevisionArgs),
+    /// Offline consistency check of a bundle: hash chain, reference statuses
+    /// (via check-citations), events prefixes, claim and artifact digests.
+    /// Exit 0: consistent; 1: inconsistent; 2: could not run.
+    Verify(VerifyArgs),
+}
+
+/// Arguments for `agent-witness evidence attest`.
+#[derive(Debug, Args)]
+struct AttestArgs {
+    /// Check id the result is for.
+    #[arg(long = "check")]
+    check_id: String,
+    /// Typed result as the verifier determined it.
+    #[arg(long, value_enum)]
+    result: AttestResultArg,
+    /// Who produced the result (declared, not authenticated).
+    #[arg(long, value_enum)]
+    source_kind: AttestSourceArg,
+    /// Label naming the source, e.g. `github-actions/run-123` (no URL or path).
+    #[arg(long)]
+    source_id: String,
+    /// Commit the check ran on.
+    #[arg(long, conflicts_with = "repo")]
+    git_commit: Option<String>,
+    /// Tree the check ran on.
+    #[arg(long, conflicts_with = "repo")]
+    git_tree: Option<String>,
+    /// aw-worktree-v0 digest of the working tree the check ran on.
+    #[arg(long, conflicts_with = "repo")]
+    worktree_digest: Option<String>,
+    /// Read the revision from this working tree now (worktree digest, plus
+    /// commit and tree when clean).
+    #[arg(long, value_name = "DIR")]
+    repo: Option<std::path::PathBuf>,
+    /// RFC 3339 time of the result (default: now).
+    #[arg(long)]
+    ts: Option<String>,
+    /// `aw:v1:` evidence reference the result relates to. Repeatable.
+    #[arg(long = "ref", value_name = "AW_REF")]
+    refs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum AttestResultArg {
+    Passed,
+    Failed,
+    Error,
+    Skipped,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum AttestSourceArg {
+    Ci,
+    Verifier,
+    Harness,
+    Human,
+}
+
+/// Arguments for `agent-witness evidence revision`.
+#[derive(Debug, Args)]
+struct RevisionArgs {
+    /// Repository directory (required; use `--repo .` for this one). Git runs
+    /// only here, with this repository's own configuration.
+    #[arg(long, value_name = "DIR")]
+    repo: std::path::PathBuf,
+    /// Emit JSON instead of text.
+    #[arg(long)]
+    json: bool,
+}
+
+/// Arguments for `agent-witness evidence verify`.
+#[derive(Debug, Args)]
+struct VerifyArgs {
+    /// Bundle JSON produced by `agent-witness evidence --json`.
+    bundle: std::path::PathBuf,
+    /// Repository root to re-hash declared artifacts against.
+    #[arg(long, value_name = "DIR")]
+    root: Option<std::path::PathBuf>,
+    /// Chain head published elsewhere (e.g. in a PR) to compare with.
+    #[arg(long, value_name = "DIGEST")]
+    expect_head: Option<String>,
+    /// Emit JSON instead of text.
+    #[arg(long)]
+    json: bool,
 }
 
 /// Arguments for `agent-witness tasks`.
@@ -749,6 +886,7 @@ async fn main() -> Result<()> {
             print!("{rendered}");
         }
         Command::Tasks(args) => run_tasks(&args)?,
+        Command::Evidence(args) => run_evidence(&args)?,
         Command::Capture(args) => run_capture(&args)?,
         Command::Prune(args) => run_prune(&args)?,
         Command::Export(args) => {
@@ -847,6 +985,203 @@ fn run_tasks(args: &TasksArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `agent-witness evidence ...` (experimental, ADR-0012).
+fn run_evidence(args: &EvidenceArgs) -> Result<()> {
+    match &args.command {
+        Some(EvidenceCommand::Attest(attest)) => run_evidence_attest(attest),
+        Some(EvidenceCommand::Revision(rev)) => {
+            let revision = evidence::read_revision(Some(&rev.repo));
+            if rev.json {
+                println!("{}", serde_json::to_string_pretty(&revision)?);
+            } else if let Some(digest) = &revision.worktree_digest {
+                println!("worktree_digest {digest}");
+                println!(
+                    "head            {}",
+                    revision.head.as_deref().unwrap_or("-")
+                );
+                println!(
+                    "head_tree       {}",
+                    revision.head_tree.as_deref().unwrap_or("-")
+                );
+                println!("dirty           {}", revision.dirty.unwrap_or(true));
+            } else {
+                anyhow::bail!(
+                    "revision unavailable: {}",
+                    revision.reason.as_deref().unwrap_or("unknown")
+                );
+            }
+            Ok(())
+        }
+        Some(EvidenceCommand::Verify(verify)) => {
+            // Documented exit codes (0 / 1 / 2), as for check-citations.
+            let code = match run_evidence_verify(verify) {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("agent-witness evidence verify: {error:#}");
+                    evidence::verify::EXIT_ERROR
+                }
+            };
+            std::process::exit(code);
+        }
+        None => run_evidence_manifest(args),
+    }
+}
+
+fn run_evidence_manifest(args: &EvidenceArgs) -> Result<()> {
+    let paths = paths::resolve()?;
+    let store = SessionStore::new(&paths.sessions_root);
+    let target = match args.target.as_deref() {
+        Some(arg) if arg.starts_with(evidence::TASK_TARGET_PREFIX) => {
+            evidence::parse_target(arg).map_err(|e| anyhow::anyhow!(e))?
+        }
+        selector => evidence::Target::Session(resolve_session(&store, selector)?),
+    };
+    let criteria = match &args.criteria {
+        Some(path) => Some(evidence::input::parse_criteria(
+            &std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?,
+        )?),
+        None => None,
+    };
+    for path in &args.artifacts {
+        if let Err(reason) = evidence::input::check_artifact_path(path) {
+            anyhow::bail!("artifact path {path:?} is refused ({reason})");
+        }
+    }
+    let mut attestation_files = Vec::new();
+    for path in &args.attestations {
+        let bytes =
+            std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let label = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        attestation_files.push(evidence::input::AttestationFile { label, bytes });
+    }
+    let selection = evidence::select(&store, &target)?;
+    // Git runs only in the directory the user names; never in a recorded cwd.
+    let revision = evidence::read_revision(args.repo.as_deref());
+    if args.repo.is_none() {
+        let hint = evidence::recorded_cwd_hint(&selection)
+            .map(|cwd| format!(" (the sessions' recorded cwd is {cwd})"))
+            .unwrap_or_default();
+        eprintln!(
+            "agent-witness: no --repo given, so git was not run and the revision is unavailable              ({}); pass --repo <dir> to read the working tree you trust{hint}",
+            evidence::revision::REASON_REPO_NOT_SPECIFIED
+        );
+    }
+    let artifact_root = args
+        .repo
+        .as_deref()
+        .filter(|_| revision.is_observed())
+        .and_then(|d| evidence::revision::toplevel(d).ok());
+    let options = evidence::BuildOptions {
+        criteria,
+        attestation_files,
+        revision,
+        artifact_root,
+        artifacts: args.artifacts.clone(),
+        full: args.full,
+    };
+    let bundle = evidence::build_bundle(&store, &selection, &options)?;
+    if args.full {
+        eprintln!(
+            "agent-witness: --full bundle includes final message text; inspect it before sharing"
+        );
+    }
+    if args.json {
+        print!("{}", evidence::to_json(&bundle)?);
+    } else {
+        print!("{}", evidence::to_markdown(&bundle));
+    }
+    Ok(())
+}
+
+fn run_evidence_attest(args: &AttestArgs) -> Result<()> {
+    use evidence::input::{
+        validate_attestation, Attestation, AttestationSource, AttestedResult, AttestedRevision,
+        SourceKind, ATTESTATION_SCHEMA,
+    };
+    let revision = match &args.repo {
+        Some(dir) => {
+            let r =
+                evidence::revision::fingerprint(dir, evidence::revision::RevisionBasis::RepoFlag);
+            if !r.is_observed() {
+                anyhow::bail!(
+                    "revision unavailable: {}",
+                    r.reason.as_deref().unwrap_or("unknown")
+                );
+            }
+            let clean = r.dirty == Some(false);
+            AttestedRevision {
+                git_commit: r.head.clone().filter(|_| clean),
+                git_tree: r.head_tree.clone().filter(|_| clean),
+                worktree_digest: r.worktree_digest.clone(),
+            }
+        }
+        None => AttestedRevision {
+            git_commit: args.git_commit.clone(),
+            git_tree: args.git_tree.clone(),
+            worktree_digest: args.worktree_digest.clone(),
+        },
+    };
+    let ts = match &args.ts {
+        Some(ts) => ts.clone(),
+        None => jiff::Timestamp::from_millisecond(SystemClock.now_ms())?.to_string(),
+    };
+    let record = Attestation {
+        schema: ATTESTATION_SCHEMA.to_string(),
+        check_id: args.check_id.clone(),
+        result: match args.result {
+            AttestResultArg::Passed => AttestedResult::Passed,
+            AttestResultArg::Failed => AttestedResult::Failed,
+            AttestResultArg::Error => AttestedResult::Error,
+            AttestResultArg::Skipped => AttestedResult::Skipped,
+        },
+        revision,
+        source: AttestationSource {
+            kind: match args.source_kind {
+                AttestSourceArg::Ci => SourceKind::Ci,
+                AttestSourceArg::Verifier => SourceKind::Verifier,
+                AttestSourceArg::Harness => SourceKind::Harness,
+                AttestSourceArg::Human => SourceKind::Human,
+            },
+            id: args.source_id.clone(),
+        },
+        ts,
+        evidence_refs: args.refs.clone(),
+    };
+    if let Err(reason) = validate_attestation(&record) {
+        let code = serde_json::to_value(reason)?;
+        anyhow::bail!(
+            "attestation refused ({})",
+            code.as_str().unwrap_or("invalid")
+        );
+    }
+    println!("{}", serde_json::to_string(&record)?);
+    Ok(())
+}
+
+fn run_evidence_verify(args: &VerifyArgs) -> Result<i32> {
+    let bytes = std::fs::read(&args.bundle)
+        .with_context(|| format!("cannot read {}", args.bundle.display()))?;
+    let paths = paths::resolve()?;
+    let store = SessionStore::new(&paths.sessions_root);
+    let report = evidence::verify::verify(
+        &store,
+        &bytes,
+        args.root.as_deref(),
+        args.expect_head.as_deref(),
+    )?;
+    let rendered = if args.json {
+        evidence::verify::to_json(&report)?
+    } else {
+        evidence::verify::to_text(&report)
+    };
+    print!("{rendered}");
+    std::io::Write::flush(&mut std::io::stdout())?;
+    Ok(report.exit_code())
 }
 
 /// `agent-witness capture [full|minimal]`: show or persist the profile.
