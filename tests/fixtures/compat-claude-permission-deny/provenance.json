@@ -1,0 +1,17 @@
+{
+  "scenario": "compat-claude-permission-deny",
+  "provenance": "synthetic",
+  "description": "Hand-written compatibility fixture derived from the hooks reference; not recorded from a live session. Auto mode denies a Bash call (PermissionDenied), then Stop.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://code.claude.com/docs/en/hooks",
+  "contract_verified_on": "2026-12-11",
+  "sanitized_by": "Hand-authored placeholders; verified by fixtures_lint.rs.",
+  "event_count": 4,
+  "event_sequence": [
+    "SessionStart(source=startup)",
+    "PreToolUse(Bash)",
+    "PermissionDenied(Bash)",
+    "Stop"
+  ],
+  "notes": "PermissionDenied is documented for auto-mode denials only; a manual denial at the prompt has no documented hook. The denied call has no result, which is not a failure. Text, commands and ids are synthetic."
+}

@@ -1,6 +1,12 @@
 //! Session activity is inferred from recorded hook signals and an injected time.
 //! Waiting persists until a later activity event; running falls back to idle
 //! after the recency window. Transcript supplements cannot resolve a wait.
+//!
+//! A wait with no later hook event for longer than [`DEFAULT_STALE_WAIT_MS`] is
+//! labelled a *stale wait* ([`StaleWait`], inferred). The state stays waiting:
+//! silence alone never makes a session ended, answered or dead (#97). The label
+//! only says the recorder has heard nothing since; the process may be waiting,
+//! gone, or running without hooks.
 
 use crate::{AgentEvent, Attribution, EventKind, Source};
 use serde::{Deserialize, Serialize};
@@ -37,6 +43,9 @@ pub struct ActivityInputs {
     pub state: ActivityState,
     pub since_ms: Option<i64>,
     pub last_activity_ms: Option<i64>,
+    /// Time of the last hook event of any kind (including ones that do not move
+    /// the state, such as an `Error`). Used only to label stale waits.
+    pub last_event_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -45,6 +54,44 @@ pub struct Activity {
     pub since_ms: Option<i64>,
     pub age_ms: Option<i64>,
     pub attribution: Attribution,
+    /// Present only when the state is a wait and no hook event has been
+    /// recorded for longer than the stale-wait threshold. Omitted from JSON
+    /// otherwise, so existing output is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_wait: Option<StaleWait>,
+}
+
+/// A wait signal followed by silence longer than `threshold_ms`. Inferred from
+/// the absence of events: it does not mean the wait was answered, abandoned or
+/// that the process exited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StaleWait {
+    /// Threshold the silence exceeded, milliseconds.
+    pub threshold_ms: i64,
+    /// Time since the last recorded hook event, milliseconds.
+    pub silent_ms: i64,
+    /// Always [`Attribution::Inferred`].
+    pub attribution: Attribution,
+}
+
+/// Label used for a stale wait wherever a single state word is shown.
+pub const STALE_WAIT_LABEL: &str = "stale_wait";
+
+/// Default silence after a wait signal before it is labelled a stale wait
+/// (30 minutes). A documented, adjustable heuristic, not an upstream timeout:
+/// people legitimately leave a permission prompt open for longer.
+pub const DEFAULT_STALE_WAIT_MS: i64 = 30 * 60 * 1000;
+
+impl Activity {
+    /// The state label, with stale waits shown as `stale_wait:<kind>` so a
+    /// table never presents a long silence as a fresh wait.
+    pub fn display_label(&self) -> String {
+        match (self.stale_wait, self.state) {
+            (Some(_), ActivityState::WaitingPermission) => format!("{STALE_WAIT_LABEL}:permission"),
+            (Some(_), ActivityState::WaitingInput) => format!("{STALE_WAIT_LABEL}:input"),
+            _ => self.state.label().to_string(),
+        }
+    }
 }
 
 /// The state one event moves a session to, or `None` when the event says
@@ -84,11 +131,13 @@ pub fn activity_inputs(events: &[AgentEvent]) -> ActivityInputs {
         state: ActivityState::Idle,
         since_ms: None,
         last_activity_ms: None,
+        last_event_ms: None,
     };
     for event in events
         .iter()
         .filter(|event| !has_hooks || event.source == Source::Hooks)
     {
+        inputs.last_event_ms = Some(event.ts);
         let Some(next) = event_activity(event) else {
             continue;
         };
@@ -103,7 +152,18 @@ pub fn activity_inputs(events: &[AgentEvent]) -> ActivityInputs {
 }
 
 /// Current activity is inferred, including whether a direct wait signal still applies.
+/// Stale waits use [`DEFAULT_STALE_WAIT_MS`]; see [`infer_activity_with`].
 pub fn infer_activity(inputs: ActivityInputs, now_ms: i64, window_ms: i64) -> Activity {
+    infer_activity_with(inputs, now_ms, window_ms, DEFAULT_STALE_WAIT_MS)
+}
+
+/// [`infer_activity`] with an explicit stale-wait threshold.
+pub fn infer_activity_with(
+    inputs: ActivityInputs,
+    now_ms: i64,
+    window_ms: i64,
+    stale_wait_ms: i64,
+) -> Activity {
     let stale = inputs.state == ActivityState::Running
         && inputs
             .last_activity_ms
@@ -120,11 +180,25 @@ pub fn infer_activity(inputs: ActivityInputs, now_ms: i64, window_ms: i64) -> Ac
     } else {
         inputs.since_ms
     };
+    let waiting = matches!(
+        state,
+        ActivityState::WaitingPermission | ActivityState::WaitingInput
+    );
+    let last_heard = inputs.last_event_ms.max(inputs.last_activity_ms);
+    let stale_wait = last_heard
+        .map(|ts| now_ms.saturating_sub(ts).max(0))
+        .filter(|silent| waiting && *silent > stale_wait_ms)
+        .map(|silent_ms| StaleWait {
+            threshold_ms: stale_wait_ms,
+            silent_ms,
+            attribution: Attribution::Inferred,
+        });
     Activity {
         state,
         since_ms,
         age_ms: since_ms.map(|ts| now_ms.saturating_sub(ts).max(0)),
         attribution: Attribution::Inferred,
+        stale_wait,
     }
 }
 
@@ -445,6 +519,68 @@ mod tests {
             assert_eq!(inputs.since_ms, Some(WAIT_TS));
             assert_eq!(inputs.last_activity_ms, Some(WAIT_TS));
         }
+    }
+
+    #[test]
+    fn silent_wait_past_threshold_is_stale_wait_but_still_waiting_and_live() {
+        const WAIT_TS: i64 = 1_000;
+        let events = vec![signal(WAIT_TS, EventKind::PermissionRequest, None)];
+        let inputs = activity_inputs(&events);
+        let fresh = infer_activity(
+            inputs,
+            WAIT_TS + DEFAULT_STALE_WAIT_MS,
+            DEFAULT_LIVE_WINDOW_MS,
+        );
+        assert_eq!(fresh.stale_wait, None, "exactly at the threshold is fresh");
+        assert_eq!(fresh.display_label(), "waiting:permission");
+
+        let now = WAIT_TS + DEFAULT_STALE_WAIT_MS + 1;
+        let stale = infer_activity(inputs, now, DEFAULT_LIVE_WINDOW_MS);
+        // Silence never ends a wait or a session: the state is unchanged.
+        assert_eq!(stale.state, ActivityState::WaitingPermission);
+        assert_eq!(stale.display_label(), "stale_wait:permission");
+        let label = stale.stale_wait.expect("stale wait labelled");
+        assert_eq!(label.attribution, Attribution::Inferred);
+        assert_eq!(label.silent_ms, DEFAULT_STALE_WAIT_MS + 1);
+        assert_eq!(label.threshold_ms, DEFAULT_STALE_WAIT_MS);
+        let liveness = LivenessInputs {
+            last_is_stop: false,
+            state: Some(stale.state),
+            last_is_session_end: false,
+            last_event_ts: inputs.last_activity_ms,
+        };
+        assert!(is_live(liveness, now, DEFAULT_LIVE_WINDOW_MS));
+        let json = serde_json::to_value(stale).unwrap();
+        assert_eq!(json["state"], "waiting:permission");
+        assert_eq!(json["stale_wait"]["attribution"], "inferred");
+    }
+
+    #[test]
+    fn later_non_activity_event_resets_silence_and_running_is_never_stale() {
+        const WAIT_TS: i64 = 1_000;
+        let events = vec![
+            signal(WAIT_TS, EventKind::Notification, Some("idle_prompt")),
+            signal(WAIT_TS + 10, EventKind::Error, None),
+        ];
+        let now = WAIT_TS + DEFAULT_STALE_WAIT_MS + 5;
+        let activity = infer_activity(activity_inputs(&events), now, DEFAULT_LIVE_WINDOW_MS);
+        assert_eq!(activity.state, ActivityState::WaitingInput);
+        assert_eq!(activity.stale_wait, None, "the error arrived later");
+
+        let running = vec![signal(WAIT_TS, EventKind::ToolCall, None)];
+        let activity = infer_activity_with(activity_inputs(&running), now, i64::MAX, 1);
+        assert_eq!(activity.state, ActivityState::Running);
+        assert_eq!(activity.stale_wait, None);
+        // A fresh wait omits the field from JSON entirely.
+        let fresh = infer_activity(
+            activity_inputs(&events),
+            WAIT_TS + 20,
+            DEFAULT_LIVE_WINDOW_MS,
+        );
+        assert!(serde_json::to_value(fresh)
+            .unwrap()
+            .get("stale_wait")
+            .is_none());
     }
 
     #[test]

@@ -36,6 +36,26 @@ pub const HOOK_SESSION_END: &str = "SessionEnd";
 const HOOK_SUBAGENT_START: &str = "SubagentStart";
 const HOOK_SUBAGENT_STOP: &str = "SubagentStop";
 
+/// Every `hook_event_name` this version normalizes. Anything else is recorded
+/// as an [`EventKind::Error`] (`unmapped hook event`). Kept beside the match in
+/// [`normalize_with_agent`]; `mapped_hook_events_list_matches_normalizer` pins
+/// the two together so diagnostics never disagree with the normalizer.
+pub const MAPPED_HOOK_EVENTS: &[&str] = &[
+    HOOK_SESSION_START,
+    HOOK_USER_PROMPT_SUBMIT,
+    HOOK_PRE_TOOL_USE,
+    HOOK_POST_TOOL_USE,
+    HOOK_POST_TOOL_USE_FAILURE,
+    HOOK_STOP,
+    HOOK_SESSION_END,
+    "Notification",
+    "PermissionRequest",
+    "PermissionDenied",
+    "Interrupt",
+    HOOK_SUBAGENT_START,
+    HOOK_SUBAGENT_STOP,
+];
+
 /// Common input field naming the subagent (or in-process teammate) a hook fired
 /// in. Absent on root-session hooks.
 pub const FIELD_AGENT_ID: &str = "agent_id";
@@ -63,6 +83,10 @@ pub enum NormalizeError {
     /// The payload carried a `session_id` that is not a safe path component.
     #[error("invalid session id `{0}`")]
     InvalidSessionId(String),
+    /// The received bytes were not valid UTF-8. The raw record holds a lossy
+    /// decoding marked `lossy_utf8`, so nothing is projected from it.
+    #[error("hook input was not valid UTF-8; the raw record holds a lossy decoding (lossy_utf8)")]
+    InvalidUtf8,
 }
 
 /// Field name carrying the session id on every hook payload.
@@ -404,6 +428,25 @@ mod tests {
         // Unknown stays unknown: no identity is invented for root events.
         assert!(ev.payload.get("agent_id").is_none());
         assert!(ev.payload.get("agent_type").is_none());
+    }
+
+    #[test]
+    fn mapped_hook_events_list_matches_normalizer() {
+        for name in MAPPED_HOOK_EVENTS {
+            let hook = json!({"hook_event_name": name, "session_id": "s"});
+            assert!(
+                normalize(&hook, TS, "r").is_ok(),
+                "{name} is listed as mapped but does not normalize"
+            );
+        }
+        for name in ["PreCompact", "PostModelRequest", "StopFailure", "Setup"] {
+            assert!(!MAPPED_HOOK_EVENTS.contains(&name));
+            let hook = json!({"hook_event_name": name, "session_id": "s"});
+            assert_eq!(
+                normalize(&hook, TS, "r"),
+                Err(NormalizeError::UnmappedHookEvent(name.to_string()))
+            );
+        }
     }
 
     #[test]

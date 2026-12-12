@@ -409,6 +409,71 @@ fn command_with_agent(command: &str, agent: AgentName) -> String {
     )
 }
 
+/// One agent-witness `emit` handler found in a hook configuration file. Read
+/// by `doctor`; carries only the event name, the `--agent` value and the
+/// timeout, never the rest of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnHandler {
+    /// Hook event the handler is registered under.
+    pub event: String,
+    /// Value of `--agent`, if the command passes one.
+    pub agent_flag: Option<String>,
+    /// The handler's `timeout` field in seconds, if set.
+    pub timeout_secs: Option<u64>,
+}
+
+/// Every agent-witness handler in a parsed settings / hooks.json object, in
+/// file order. Uses the same ownership rule as `init`, so a foreign handler
+/// that merely mentions `emit` is never counted.
+pub fn own_handlers(root: &Map<String, Value>) -> Vec<OwnHandler> {
+    let Some(hooks) = root.get(HOOKS_KEY).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (event, groups) in hooks {
+        for group in groups.as_array().into_iter().flatten() {
+            let entries = group.get(GROUP_HOOKS_KEY).and_then(Value::as_array);
+            for entry in entries.into_iter().flatten().filter(|e| hook_is_own(e)) {
+                let command = entry.get(COMMAND_KEY).and_then(Value::as_str).unwrap_or("");
+                out.push(OwnHandler {
+                    event: event.clone(),
+                    agent_flag: agent_flag_of(command),
+                    timeout_secs: entry.get("timeout").and_then(Value::as_u64),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The `--agent` value of an emit command line (`--agent X` or `--agent=X`).
+fn agent_flag_of(command: &str) -> Option<String> {
+    let mut parts = command.split_whitespace();
+    while let Some(part) = parts.next() {
+        if part == AGENT_FLAG {
+            return parts.next().map(str::to_string);
+        }
+        if let Some(value) = part.strip_prefix(&format!("{AGENT_FLAG}=")) {
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+/// Hook events `init` registers for `agent`, in registration order.
+pub fn managed_events(agent: AgentName) -> Vec<&'static str> {
+    let managed = match agent {
+        AgentName::ClaudeCode => MANAGED_HOOKS,
+        AgentName::Codex => CODEX_HOOKS,
+    };
+    managed.iter().map(|(event, _)| *event).collect()
+}
+
+/// Settings file for `agent` under `base` (home or project root).
+pub fn agent_settings_path(base: &Path, agent: AgentName) -> PathBuf {
+    settings_path_in(base, agent)
+}
+
 /// Strip our hook entries from a group's `hooks` array. Returns `true` if any
 /// were removed. Non-object groups and groups without a hooks array are left
 /// untouched.
@@ -479,6 +544,45 @@ mod tests {
                     .count()
             })
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn own_handlers_reports_events_agent_flag_and_timeout_but_not_foreign_entries() {
+        let root = json!({"hooks": {
+            "PreToolUse": [{"matcher": "*", "hooks": [
+                {"type": "command", "command": "agent-witness emit --agent claude-code", "timeout": 5},
+                {"type": "command", "command": "echo agent-witness emit"}
+            ]}],
+            "Stop": [{"hooks": [{"type": "command", "command": "/opt/bin/agent-witness emit --agent=codex"}]}],
+            "SessionEnd": [{"hooks": [{"type": "command", "command": "agent-witness emit"}]}],
+            "Broken": "not-an-array"
+        }});
+        let handlers = own_handlers(root.as_object().unwrap());
+        assert_eq!(
+            handlers,
+            vec![
+                OwnHandler {
+                    event: "PreToolUse".into(),
+                    agent_flag: Some("claude-code".into()),
+                    timeout_secs: Some(5)
+                },
+                OwnHandler {
+                    event: "SessionEnd".into(),
+                    agent_flag: None,
+                    timeout_secs: None
+                },
+                OwnHandler {
+                    event: "Stop".into(),
+                    agent_flag: Some("codex".into()),
+                    timeout_secs: None
+                },
+            ]
+        );
+        assert_eq!(
+            managed_events(AgentName::ClaudeCode).len(),
+            MANAGED_HOOKS.len()
+        );
+        assert!(managed_events(AgentName::Codex).contains(&"Interrupt"));
     }
 
     #[test]

@@ -1,0 +1,19 @@
+{
+  "scenario": "compat-claude-graceful-stop",
+  "provenance": "synthetic",
+  "description": "Hand-written compatibility fixture derived from the hooks reference; not recorded from a live session. Successful turn, Stop, then SessionEnd.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://code.claude.com/docs/en/hooks",
+  "contract_verified_on": "2026-12-11",
+  "sanitized_by": "Hand-authored placeholders; verified by fixtures_lint.rs.",
+  "event_count": 6,
+  "event_sequence": [
+    "SessionStart(source=startup)",
+    "UserPromptSubmit",
+    "PreToolUse(Bash)",
+    "PostToolUse(Bash)",
+    "Stop",
+    "SessionEnd"
+  ],
+  "notes": "SessionEnd is a direct end-of-session signal. Text, commands and ids are synthetic."
+}

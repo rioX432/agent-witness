@@ -129,6 +129,31 @@ usage totals are available in `digest` when a usage sidecar exists.
 deliberate cut). Use an external multiplexer — tile `show --follow` panes in Cmux
 or tmux. Recipe: [`docs/recipes/cmux.md`](docs/recipes/cmux.md).
 
+## Is it recording? `doctor`
+
+```bash
+agent-witness doctor          # read-only capture-health check
+agent-witness doctor --json   # same facts, machine-readable
+```
+
+`doctor` reads the Claude Code and Codex hook configuration, the session store
+and the daemon socket, and changes nothing. It shows which config files were
+read, which hook events have an agent-witness handler, the store location and
+ingest mode, the last event overall and per agent, unmapped hook names and
+corrupt lines, and per-event coverage in five states: `observed`,
+`not_observed`, `not_configured`, `unsupported`, `unknown`. Coverage is given as
+counts with their denominator, never as a percentage. Each problem gets a
+remediation line, such as "run `agent-witness init --codex`". It prints no
+event content.
+
+A session that reported a wait and then went silent for 30 minutes shows
+`stale_wait:permission` or `stale_wait:input`. That label is inferred: the
+session still counts as waiting, and agent-witness never reports a process as
+dead because it went quiet. `ls --json` and `report --json` also carry a
+`recording_gaps` object: error events, tool calls without a result, possible
+duplicate deliveries, a trailing wait. Details, the robustness audit and what
+is not yet verified: [docs/capture-health.md](docs/capture-health.md).
+
 ## How it works
 
 Configured Claude Code and Codex hooks pipe supported events into
@@ -424,6 +449,7 @@ See [NON-GOALS.md](NON-GOALS.md) for scope boundaries.
 
 - [docs/ROADMAP.md](docs/ROADMAP.md) — direction, release gates, issue map
 - [2026-12 research brief](docs/research/2026-12-05-agentic-engineering-evidence.md) — external research and design implications
+- [docs/capture-health.md](docs/capture-health.md) — `doctor`, coverage states, recording gaps, unverified items
 - [ARCHITECTURE.md](ARCHITECTURE.md) — event flow, workspace layout, honesty invariants
 - [CHANGELOG.md](CHANGELOG.md) — release history
 - [CONTRIBUTING.md](CONTRIBUTING.md) — dev setup, conventions, fixture rules

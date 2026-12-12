@@ -1,0 +1,17 @@
+{
+  "scenario": "compat-claude-nonzero-exit",
+  "provenance": "synthetic",
+  "description": "Hand-written compatibility fixture derived from the hooks reference; not recorded from a live session. Bash exits non-zero and PostToolUseFailure reports it.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://code.claude.com/docs/en/hooks",
+  "contract_verified_on": "2026-12-11",
+  "sanitized_by": "Hand-authored placeholders; verified by fixtures_lint.rs.",
+  "event_count": 4,
+  "event_sequence": [
+    "SessionStart(source=startup)",
+    "PreToolUse(Bash)",
+    "PostToolUseFailure(Bash)",
+    "Stop"
+  ],
+  "notes": "Docs define PostToolUseFailure; the legacy real capture (session-with-failure, Claude Code 2.1.198) showed no result at all for a failed Bash call. Which one a current release sends was not verified. Text, commands and ids are synthetic."
+}

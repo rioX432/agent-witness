@@ -1,0 +1,18 @@
+{
+  "scenario": "compat-claude-success",
+  "provenance": "synthetic",
+  "description": "Hand-written compatibility fixture derived from the hooks reference; not recorded from a live session. Successful Bash call with PostToolUse, then Stop.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://code.claude.com/docs/en/hooks",
+  "contract_verified_on": "2026-12-11",
+  "sanitized_by": "Hand-authored placeholders; verified by fixtures_lint.rs.",
+  "event_count": 5,
+  "event_sequence": [
+    "SessionStart(source=startup)",
+    "UserPromptSubmit",
+    "PreToolUse(Bash)",
+    "PostToolUse(Bash)",
+    "Stop"
+  ],
+  "notes": "Configured Claude Code PostToolUse is shown as ok; Stop is a direct idle signal. Text, commands and ids are synthetic."
+}
