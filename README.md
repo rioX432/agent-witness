@@ -396,6 +396,50 @@ agent layer, never the CLI (see NON-GOALS.md).
   git's `commondir`). The
   JSON keeps the old per-cwd `projects` list next to the new `repositories` list.
 
+**Interventions and waits.** Each task, repository and agent, and the overall
+totals, list the recorded intervention facts: prompts after each session's
+first, interrupts, permission requests, automatic denials (Claude Code
+auto-mode `PermissionDenied`), permission-prompt and input notifications, wait
+episodes and `AskUserQuestion` call-to-result gaps. Defaults, chosen to be easy
+to change later:
+
+- Every number counts recorded hook events. A prompt after the first is a
+  recorded `UserPromptSubmit`; whether a person typed it is not recorded.
+- Permission-prompt notifications are shown beside permission requests and
+  never added to them, because both can describe the same dialog.
+- A wait starts at a permission request or a waiting notification and ends at
+  the next event that changes activity. Wait and question times are
+  receive-time differences between hook events, not how long a person took.
+  Each figure states how many times are known and how many are unknown; a
+  trailing wait silent for 30 minutes is labelled `stale_wait` (inferred).
+- Worker (subagent) events are counted once, as workers, inside the session
+  that recorded them. Repository, agent and overall figures are sums of task
+  figures, and the JSON carries `aw:v1:` references per task.
+
+**Final message vs recorded checks.** A list of sessions whose stored final
+message mentions tests or builds (words starting with `test`, `build`,
+`compil`, or `built`) while no test-like command with an `ok` or `completed`
+result was recorded. Each line restates the message and the record; it is not a
+verdict, and a missing check is not a failure. Sessions whose final message
+the minimal capture profile omitted are counted and named, not listed.
+
+**One task: `digest --task <name>`.**
+
+```bash
+agent-witness digest --task fix-login                       # every session of one task, in time order
+agent-witness digest --task fix-login --with-final-messages # include each session's final message
+agent-witness digest --task wt-42 --week --json             # window flags apply too
+```
+
+Sessions are selected by a declared task id ([`task_context`](#task-and-run-lineage-tasks)) when any
+session declares that name; otherwise by the inferred checkout grouping (the
+full checkout path, or a task display name that matches exactly one checkout),
+which is labelled inferred and is not task identity. Each session shows its
+agent, test-like commands with their recorded status, intervention facts and
+the counts of recorded `gh pr create` and `git push` commands — recorded
+commands, not proof that a pull request or push exists. Final messages are
+omitted unless `--with-final-messages` is passed.
+
 ## Checking an audit's citations: `check-citations`
 
 When an agent writes an audit (for example the

@@ -91,6 +91,8 @@ crates/
     src/testcmd.rs      # pure test/build/lint command classifier (flags.rs-style)
     src/repo.rs         # digest repository/task resolution: worktree path rule, .git read at digest time
     src/tasks.rs        # tasks / tasks show / tasks bind: declared lineage view (ADR-0010)
+    src/interventions.rs # pure digest intervention/wait facts per session (receive-time gaps, workers once)
+    src/digest_task.rs  # digest --task: one task's sessions, declared id first, else inferred checkout
 tests/fixtures/       # sanitized real-session hook/transcript JSONL (golden inputs)
 tools/fixtures/       # capture.sh + sanitize.py + checklist (fixture pipeline)
 docs/adr/             # architecture decision records

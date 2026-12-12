@@ -11,8 +11,8 @@ use agent_witness::report::{self, JsonExporter, MarkdownExporter, SessionExporte
 use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
 use agent_witness::{
-    capture, citations, digest, doctor, emit, export, inventory, ls, otlp, paths, pick, prune,
-    repo, summary, tasks, top, transcript, tui, watch,
+    capture, citations, digest, digest_task, doctor, emit, export, inventory, ls, otlp, paths,
+    pick, prune, repo, summary, tasks, top, transcript, tui, watch,
 };
 use agent_witness_core::{
     collect_summaries, resolve, AgentIdentity, AgentName, CaptureProfile, Clock, SessionStore,
@@ -357,6 +357,13 @@ struct DigestArgs {
     /// Like `--tz`, using this machine's time zone.
     #[arg(long)]
     local: bool,
+    /// Show every session of one task in time order: a declared task id
+    /// (`tasks`), else a checkout path or checkout name (inferred grouping).
+    #[arg(long, value_name = "NAME")]
+    task: Option<String>,
+    /// With `--task`, include each session's final message (omitted by default).
+    #[arg(long, requires = "task")]
+    with_final_messages: bool,
     /// Emit machine-readable JSON instead of markdown (same data).
     #[arg(long)]
     json: bool,
@@ -696,6 +703,25 @@ async fn main() -> Result<()> {
                 digest::window_mode_from_flags(args.today, args.week, args.since.as_deref())?;
             let zone = digest::ZoneContext::from_flags(args.tz.as_deref(), args.local)?;
             let since_ms = digest::window_since_ms_in(mode, now_ms, &zone)?;
+            if let Some(name) = args.task.as_deref() {
+                // Task selection (issue #89): declared task id first, else the
+                // inferred checkout, read from the filesystem now.
+                let report = digest_task::collect(
+                    &store,
+                    name,
+                    since_ms,
+                    now_ms,
+                    args.with_final_messages,
+                    &repo::resolve,
+                )?;
+                let rendered = if args.json {
+                    digest_task::to_json(&report)?
+                } else {
+                    digest_task::to_markdown(&report)
+                };
+                print!("{rendered}");
+                return Ok(());
+            }
             // Fresh `summary.json` sidecars skip re-reading event logs (#87);
             // anything else is read in full and its sidecar rebuilt.
             let (sessions, sidecars) = summary::collect_digest_sessions(&store, true)?;

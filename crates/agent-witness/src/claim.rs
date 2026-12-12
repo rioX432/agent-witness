@@ -16,7 +16,7 @@
 //! the reader (and, at scale, to a future agent layer — never the CLI).
 
 use agent_witness_core::{AgentEvent, AgentIdentity, Attribution, EventKind, FIELD_AGENT_ID};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::file_refs::file_references;
@@ -116,6 +116,79 @@ pub fn build_claim_vs_reality(
 /// without duplicating the classify-and-pair logic.
 pub fn test_command_runs(events: &[AgentEvent]) -> Vec<TestCommandRun> {
     collect_test_commands(&build_timeline(events))
+}
+
+/// Whether the session's final message was stored, and if so which of the
+/// best-effort word cues it carries (issue #89). Persisted in the digest's
+/// `summary.json` sidecar: the message text itself is never stored there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinalMessageState {
+    /// No root `Stop` carried a message (none recorded, or the session has no
+    /// `Stop`). Never treated as a claim.
+    #[default]
+    NotRecorded,
+    /// The last root `Stop` that carried a message had it omitted by the
+    /// minimal capture profile: what it said is unknown.
+    OmittedByCapture,
+    /// A non-empty final message is stored in the record.
+    Stored,
+}
+
+/// Facts about a session's final message, without its text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FinalMessageFacts {
+    /// Stored, omitted by capture, or not recorded.
+    pub state: FinalMessageState,
+    /// The stored message has a word starting with `test` (see
+    /// [`mentions_tests`]). Always false unless `state` is `stored`.
+    pub mentions_tests: bool,
+    /// The stored message has a word starting with `build` or `compil`, or
+    /// the word `built`. Always false unless `state` is `stored`.
+    pub mentions_builds: bool,
+    /// `raw_event_ref` of the root `Stop` the state was read from.
+    pub stop_raw_ref: Option<String>,
+}
+
+/// The final-message facts of a session: the same root-`Stop` rule as the
+/// claim panel ([`last_final_message`]), except that a `Stop` whose message
+/// the minimal capture profile omitted also counts, so an omitted message is
+/// reported as omitted instead of looking absent.
+pub fn final_message_facts(events: &[AgentEvent]) -> FinalMessageFacts {
+    for event in events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == EventKind::Stop && e.payload.get(FIELD_AGENT_ID).is_none())
+    {
+        let raw = event.raw_event_ref.clone();
+        if let Some(message) = event
+            .payload
+            .get(FIELD_LAST_MESSAGE)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            return FinalMessageFacts {
+                state: FinalMessageState::Stored,
+                mentions_tests: mentions_tests(message),
+                mentions_builds: mentions_builds(message),
+                stop_raw_ref: raw,
+            };
+        }
+        if agent_witness_core::capture::is_omitted(&event.payload, FIELD_LAST_MESSAGE) {
+            return FinalMessageFacts {
+                state: FinalMessageState::OmittedByCapture,
+                stop_raw_ref: raw,
+                ..FinalMessageFacts::default()
+            };
+        }
+    }
+    FinalMessageFacts::default()
+}
+
+/// The full final message of a session (the claim panel's rule), for callers
+/// that show it on request only (`digest --task --with-final-messages`).
+pub fn final_message_text(events: &[AgentEvent]) -> Option<String> {
+    last_final_message(events)
 }
 
 /// The last root `Stop` event's `last_assistant_message`, if any is a non-empty
@@ -247,6 +320,17 @@ fn mentions_tests(message: &str) -> bool {
     message
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| word.to_ascii_lowercase().starts_with("test"))
+}
+
+/// Whether the message's prose mentions builds: a word whose lowercase starts
+/// with `build` or `compil`, or is `built`. Word-anchored like
+/// [`mentions_tests`] (`rebuild` does not match). Best-effort: it can match
+/// prose about building something else; a match is only ever restated.
+fn mentions_builds(message: &str) -> bool {
+    message
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .any(|word| word.starts_with("build") || word.starts_with("compil") || word == "built")
 }
 
 /// Heuristic: does this path look like a test file? Covers the common conventions
@@ -575,5 +659,60 @@ mod tests {
         assert_eq!(panel.no_result_calls, 1);
         assert!(panel.cues[0].contains("not observed as success or failure"));
         assert!(!panel.cues[0].contains("fires no completion hook"));
+    }
+
+    fn stop(ts: i64, payload: Value) -> AgentEvent {
+        let mut event = ev(ts, EventKind::Stop, payload);
+        event.raw_event_ref = Some(format!("raw-{ts}"));
+        event
+    }
+
+    #[test]
+    fn final_message_facts_reads_the_last_root_stop_and_its_word_cues() {
+        let events = vec![
+            stop(1, json!({"last_assistant_message": "Ran the tests."})),
+            stop(
+                2,
+                json!({"last_assistant_message": "It compiles; the binary was built."}),
+            ),
+            stop(
+                3,
+                json!({"last_assistant_message": "Tests pass", "agent_id": "agent-1"}),
+            ),
+        ];
+
+        let facts = final_message_facts(&events);
+
+        assert_eq!(facts.state, FinalMessageState::Stored);
+        assert!(!facts.mentions_tests, "worker Stop is never the final word");
+        assert!(facts.mentions_builds);
+        assert_eq!(facts.stop_raw_ref.as_deref(), Some("raw-2"));
+    }
+
+    #[test]
+    fn final_message_facts_distinguishes_omitted_from_not_recorded() {
+        let marker = agent_witness_core::capture::capture_marker(
+            "minimal",
+            &[FIELD_LAST_MESSAGE.to_string()],
+        );
+        let omitted = vec![stop(5, json!({ "capture": marker }))];
+        let silent = vec![stop(6, json!({"last_assistant_message": "  "}))];
+
+        let omitted_facts = final_message_facts(&omitted);
+        let silent_facts = final_message_facts(&silent);
+
+        assert_eq!(omitted_facts.state, FinalMessageState::OmittedByCapture);
+        assert_eq!(omitted_facts.stop_raw_ref.as_deref(), Some("raw-5"));
+        assert_eq!(silent_facts.state, FinalMessageState::NotRecorded);
+        assert_eq!(final_message_facts(&[]), FinalMessageFacts::default());
+        assert_eq!(final_message_text(&silent), None);
+    }
+
+    #[test]
+    fn build_cues_match_word_starts_only() {
+        assert!(mentions_builds("Build is green"));
+        assert!(mentions_builds("compilation succeeded"));
+        assert!(!mentions_builds("I rebuilt nothing."));
+        assert!(!mentions_builds("Refactored the parser as asked."));
     }
 }
