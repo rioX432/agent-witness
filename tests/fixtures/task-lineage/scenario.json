@@ -1,0 +1,531 @@
+{
+  "provenance": "synthetic",
+  "description": "Hand-written task lineage scenario for issue #99. Each session lists the hook payloads emit receives (with receive times), the AGENT_WITNESS_* variables present in the hook environment, and an optional `tasks bind` declaration.",
+  "bind_ts": 1700000200000,
+  "sessions": [
+    {
+      "session_id": "lineage-claude-a1",
+      "agent": "claude-code",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "task-0001",
+        "AGENT_WITNESS_RUN_ID": "run-a1",
+        "AGENT_WITNESS_ATTEMPT": "1",
+        "AGENT_WITNESS_PARENT_RUN": "run-plan",
+        "AGENT_WITNESS_REPOSITORY": "example/project",
+        "AGENT_WITNESS_ISSUE": "example/project#99",
+        "AGENT_WITNESS_AGENT_VERSION": "claude-code@synthetic",
+        "AGENT_WITNESS_MODEL": "synthetic-model",
+        "AGENT_WITNESS_HOST_ALIAS": "laptop"
+      },
+      "hooks": [
+        {
+          "ts": 1700000000000,
+          "payload": {
+            "session_id": "lineage-claude-a1",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a1",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000001000,
+          "payload": {
+            "session_id": "lineage-claude-a1",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a1",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic prompt."
+          }
+        },
+        {
+          "ts": 1700000002000,
+          "payload": {
+            "session_id": "lineage-claude-a1",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_a1",
+            "tool_input": {
+              "command": "cargo test"
+            }
+          }
+        },
+        {
+          "ts": 1700000003000,
+          "payload": {
+            "session_id": "lineage-claude-a1",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_a1",
+            "tool_input": {
+              "command": "cargo test"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000004000,
+          "payload": {
+            "session_id": "lineage-claude-a1",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a1",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "lineage-claude-a2",
+      "agent": "claude-code",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "task-0001",
+        "AGENT_WITNESS_RUN_ID": "run-a2",
+        "AGENT_WITNESS_ATTEMPT": "2",
+        "AGENT_WITNESS_RETRY_OF": "run-a1",
+        "AGENT_WITNESS_REPOSITORY": "example/project",
+        "AGENT_WITNESS_ISSUE": "example/project#99",
+        "AGENT_WITNESS_HOST_ALIAS": "laptop"
+      },
+      "hooks": [
+        {
+          "ts": 1700000060000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000061000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic prompt: retry with a helper."
+          }
+        },
+        {
+          "ts": 1700000062000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Agent",
+            "tool_use_id": "toolu_lineage_a2",
+            "tool_input": {
+              "description": "Survey tests",
+              "subagent_type": "Explore",
+              "prompt": "Synthetic task."
+            }
+          }
+        },
+        {
+          "ts": 1700000063000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "SubagentStart",
+            "agent_id": "agent-0001",
+            "agent_type": "Explore"
+          }
+        },
+        {
+          "ts": 1700000064000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_a2w",
+            "tool_input": {
+              "command": "cargo test"
+            },
+            "agent_id": "agent-0001",
+            "agent_type": "Explore"
+          }
+        },
+        {
+          "ts": 1700000065000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_a2w",
+            "tool_input": {
+              "command": "cargo test"
+            },
+            "tool_response": "synthetic output",
+            "agent_id": "agent-0001",
+            "agent_type": "Explore"
+          }
+        },
+        {
+          "ts": 1700000066000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "SubagentStop",
+            "agent_id": "agent-0001",
+            "agent_type": "Explore",
+            "stop_hook_active": false,
+            "last_assistant_message": "Synthetic worker report."
+          }
+        },
+        {
+          "ts": 1700000067000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Agent",
+            "tool_use_id": "toolu_lineage_a2",
+            "tool_input": {
+              "description": "Survey tests",
+              "subagent_type": "Explore",
+              "prompt": "Synthetic task."
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000068000,
+          "payload": {
+            "session_id": "lineage-claude-a2",
+            "cwd": "/home/user/project/.claude/worktrees/wt-a2",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "lineage-unrelated",
+      "agent": "claude-code",
+      "env": {},
+      "hooks": [
+        {
+          "ts": 1700000062000,
+          "payload": {
+            "session_id": "lineage-unrelated",
+            "cwd": "/home/user/project/.claude/worktrees/wt-x",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000063000,
+          "payload": {
+            "session_id": "lineage-unrelated",
+            "cwd": "/home/user/project/.claude/worktrees/wt-x",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic prompt."
+          }
+        },
+        {
+          "ts": 1700000064000,
+          "payload": {
+            "session_id": "lineage-unrelated",
+            "cwd": "/home/user/project/.claude/worktrees/wt-x",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_ed",
+            "tool_input": {
+              "command": "cargo build"
+            }
+          }
+        },
+        {
+          "ts": 1700000065000,
+          "payload": {
+            "session_id": "lineage-unrelated",
+            "cwd": "/home/user/project/.claude/worktrees/wt-x",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_ed",
+            "tool_input": {
+              "command": "cargo build"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000066000,
+          "payload": {
+            "session_id": "lineage-unrelated",
+            "cwd": "/home/user/project/.claude/worktrees/wt-x",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "lineage-codex-b1",
+      "agent": "codex",
+      "env": {},
+      "bind": {
+        "task_id": "task-0001",
+        "run_id": "run-b1",
+        "attempt": "1",
+        "handoff_from": "run-a2",
+        "repository": "example/project",
+        "agent_version": "codex@synthetic"
+      },
+      "hooks": [
+        {
+          "ts": 1700000120000,
+          "payload": {
+            "session_id": "lineage-codex-b1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000121000,
+          "payload": {
+            "session_id": "lineage-codex-b1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic prompt."
+          }
+        },
+        {
+          "ts": 1700000122000,
+          "payload": {
+            "session_id": "lineage-codex-b1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_b1",
+            "tool_input": {
+              "command": "cargo clippy"
+            }
+          }
+        },
+        {
+          "ts": 1700000123000,
+          "payload": {
+            "session_id": "lineage-codex-b1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_b1",
+            "tool_input": {
+              "command": "cargo clippy"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000124000,
+          "payload": {
+            "session_id": "lineage-codex-b1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "lineage-codex-w1",
+      "agent": "codex",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "task-0001",
+        "AGENT_WITNESS_RUN_ID": "run-w1",
+        "AGENT_WITNESS_WORKER_OF": "run-b1"
+      },
+      "hooks": [
+        {
+          "ts": 1700000125000,
+          "payload": {
+            "session_id": "lineage-codex-w1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000126000,
+          "payload": {
+            "session_id": "lineage-codex-w1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic prompt."
+          }
+        },
+        {
+          "ts": 1700000127000,
+          "payload": {
+            "session_id": "lineage-codex-w1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_w1",
+            "tool_input": {
+              "command": "cargo test --lib"
+            }
+          }
+        },
+        {
+          "ts": 1700000128000,
+          "payload": {
+            "session_id": "lineage-codex-w1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_w1",
+            "tool_input": {
+              "command": "cargo test --lib"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000129000,
+          "payload": {
+            "session_id": "lineage-codex-w1",
+            "cwd": "/home/user/project-b1",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "lineage-conflict",
+      "agent": "claude-code",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "task-0002",
+        "AGENT_WITNESS_RUN_ID": "run-c1",
+        "AGENT_WITNESS_ATTEMPT": "0"
+      },
+      "bind": {
+        "task_id": "task-0002",
+        "run_id": "run-c2"
+      },
+      "hooks": [
+        {
+          "ts": 1700000130000,
+          "payload": {
+            "session_id": "lineage-conflict",
+            "cwd": "/home/user/project",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000131000,
+          "payload": {
+            "session_id": "lineage-conflict",
+            "cwd": "/home/user/project",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic prompt."
+          }
+        },
+        {
+          "ts": 1700000132000,
+          "payload": {
+            "session_id": "lineage-conflict",
+            "cwd": "/home/user/project",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_ct",
+            "tool_input": {
+              "command": "cargo fmt"
+            }
+          }
+        },
+        {
+          "ts": 1700000133000,
+          "payload": {
+            "session_id": "lineage-conflict",
+            "cwd": "/home/user/project",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_ct",
+            "tool_input": {
+              "command": "cargo fmt"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000134000,
+          "payload": {
+            "session_id": "lineage-conflict",
+            "cwd": "/home/user/project",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "lineage-rejected",
+      "agent": "codex",
+      "env": {
+        "AGENT_WITNESS_RUN_ID": "run-orphan"
+      },
+      "hooks": [
+        {
+          "ts": 1700000140000,
+          "payload": {
+            "session_id": "lineage-rejected",
+            "cwd": "/home/user/other",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000141000,
+          "payload": {
+            "session_id": "lineage-rejected",
+            "cwd": "/home/user/other",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic prompt."
+          }
+        },
+        {
+          "ts": 1700000142000,
+          "payload": {
+            "session_id": "lineage-rejected",
+            "cwd": "/home/user/other",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_ed",
+            "tool_input": {
+              "command": "ls"
+            }
+          }
+        },
+        {
+          "ts": 1700000143000,
+          "payload": {
+            "session_id": "lineage-rejected",
+            "cwd": "/home/user/other",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_lineage_ed",
+            "tool_input": {
+              "command": "ls"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000144000,
+          "payload": {
+            "session_id": "lineage-rejected",
+            "cwd": "/home/user/other",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -26,6 +26,7 @@ pub mod report;
 pub mod skill;
 pub mod statusline;
 pub mod summary;
+pub mod tasks;
 pub mod terminal;
 pub mod testcmd;
 pub mod timefmt;

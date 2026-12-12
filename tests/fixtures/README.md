@@ -51,6 +51,15 @@ placed after the main `Stop`; that ordering is chosen to pin the final-message
 rule, not observed. The Codex fixture's Bash call has no `agent_id` because the
 Codex docs list none on tool hooks. No subagent run was captured.
 
+`task-lineage` (issue #99) is **synthetic**: a `scenario.json` (not a
+`hooks.jsonl`) listing, per session, the hook payloads `emit` receives, the
+`AGENT_WITNESS_*` variables present in the hook environment and an optional
+`tasks bind` declaration. It covers a Claude Code run and its retry with a
+subagent, a Codex handoff bound afterwards, a declared Codex worker run, an
+unrelated concurrent session in the same repository, an env/bind conflict and a
+declaration without a task id. Whether the agents pass these variables to hook
+commands was not observed.
+
 ## Scenarios
 
 | Directory | Flow | Why it matters |

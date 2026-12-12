@@ -11,8 +11,8 @@ use agent_witness::report::{self, JsonExporter, MarkdownExporter, SessionExporte
 use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
 use agent_witness::{
-    capture, citations, digest, emit, export, inventory, ls, paths, pick, prune, summary, top, tui,
-    watch,
+    capture, citations, digest, emit, export, inventory, ls, paths, pick, prune, repo, summary,
+    tasks, top, tui, watch,
 };
 use agent_witness_core::{
     collect_summaries, resolve, AgentIdentity, AgentName, CaptureProfile, Clock, SessionStore,
@@ -86,6 +86,106 @@ enum Command {
     /// (metadata allowlist); --full opts in to everything recorded. Writes to
     /// stdout only; nothing is uploaded.
     Export(ExportArgs),
+    /// Declared task/run lineage across sessions (read-only view), and
+    /// `tasks bind` to declare a session's task context explicitly. Context
+    /// comes from AGENT_WITNESS_* variables seen by `emit` or from `bind`;
+    /// sessions are never linked by time proximity.
+    Tasks(TasksArgs),
+}
+
+/// Arguments for `agent-witness tasks`.
+#[derive(Debug, Args)]
+struct TasksArgs {
+    #[command(subcommand)]
+    command: Option<TasksCommand>,
+    /// Emit machine-readable JSON instead of text (same data).
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum TasksCommand {
+    /// Show one task: runs, attempts, declared links, member sessions with
+    /// stable `aw:v1:` references, observed workers and inferred grouping.
+    Show {
+        /// Task id exactly as declared.
+        task_id: String,
+    },
+    /// Declare a recorded session's task context (appends to the session's
+    /// task-context.jsonl; a later bind replaces an earlier one, and a
+    /// disagreement with the environment-declared context is reported as
+    /// conflicting). Refuses invalid values; records nothing else.
+    Bind(Box<BindArgs>),
+}
+
+/// Arguments for `agent-witness tasks bind`.
+#[derive(Debug, Args)]
+struct BindArgs {
+    /// Full session id (no prefix or selector).
+    session_id: String,
+    /// Opaque task id ([A-Za-z0-9._:-], max 128).
+    #[arg(long = "task")]
+    task_id: String,
+    /// Opaque run id.
+    #[arg(long = "run")]
+    run_id: Option<String>,
+    /// Attempt number (1..=10000).
+    #[arg(long)]
+    attempt: Option<String>,
+    /// Run id this run retries.
+    #[arg(long)]
+    retry_of: Option<String>,
+    /// Run id this run took over from.
+    #[arg(long)]
+    handoff_from: Option<String>,
+    /// Run id this run is a worker of.
+    #[arg(long)]
+    worker_of: Option<String>,
+    /// Run id of a parent run (relation unspecified).
+    #[arg(long)]
+    parent_run: Option<String>,
+    /// Opaque repository identity such as owner/repo (no path or URL).
+    #[arg(long)]
+    repository: Option<String>,
+    /// Opaque issue reference such as owner/repo#99.
+    #[arg(long)]
+    issue: Option<String>,
+    /// Opaque pull request reference.
+    #[arg(long)]
+    pr: Option<String>,
+    /// Harness label and version.
+    #[arg(long)]
+    harness: Option<String>,
+    /// Agent label and version as you declare it.
+    #[arg(long)]
+    agent_version: Option<String>,
+    /// Model label as you declare it.
+    #[arg(long)]
+    model: Option<String>,
+    /// Short host alias of your choosing.
+    #[arg(long)]
+    host_alias: Option<String>,
+}
+
+impl From<&BindArgs> for agent_witness_core::task::DeclarationInput {
+    fn from(a: &BindArgs) -> Self {
+        Self {
+            task_id: Some(a.task_id.clone()),
+            run_id: a.run_id.clone(),
+            attempt: a.attempt.clone(),
+            retry_of: a.retry_of.clone(),
+            handoff_from: a.handoff_from.clone(),
+            worker_of: a.worker_of.clone(),
+            parent_run: a.parent_run.clone(),
+            repository: a.repository.clone(),
+            issue: a.issue.clone(),
+            pr: a.pr.clone(),
+            harness: a.harness.clone(),
+            agent_version: a.agent_version.clone(),
+            model: a.model.clone(),
+            host_alias: a.host_alias.clone(),
+        }
+    }
 }
 
 /// Arguments for `agent-witness capture`.
@@ -384,6 +484,7 @@ async fn main() -> Result<()> {
             if let Some(warning) = &resolved.warning {
                 eprintln!("agent-witness: {warning}");
             }
+            let payload_for_task = payload.clone();
             emit::run_emit_with_profile(
                 &paths.socket,
                 &paths.sessions_root,
@@ -394,6 +495,7 @@ async fn main() -> Result<()> {
                 resolved.profile,
             )
             .await?;
+            record_task_context(&paths.sessions_root, &payload_for_task);
         }
         Command::Watch(args) => {
             let paths = paths::resolve()?;
@@ -550,6 +652,7 @@ async fn main() -> Result<()> {
             };
             print!("{rendered}");
         }
+        Command::Tasks(args) => run_tasks(&args)?,
         Command::Capture(args) => run_capture(&args)?,
         Command::Prune(args) => run_prune(&args)?,
         Command::Export(args) => {
@@ -567,6 +670,72 @@ async fn main() -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+/// After a hook payload is recorded, append the opt-in environment-declared
+/// task context (issue #99). Best effort: a failure here never fails the hook,
+/// whose canonical record is already stored.
+fn record_task_context(sessions_root: &std::path::Path, payload: &str) {
+    let Some(input) =
+        agent_witness_core::task::DeclarationInput::from_env(|name| std::env::var(name).ok())
+    else {
+        return;
+    };
+    let store = SessionStore::new(sessions_root);
+    if let Err(error) = tasks::record_env_declaration(&store, payload, &input, SystemClock.now_ms())
+    {
+        eprintln!("agent-witness: task context not recorded: {error:#}");
+    }
+}
+
+/// `agent-witness tasks [show <id> | bind <session> ...] [--json]`.
+fn run_tasks(args: &TasksArgs) -> Result<()> {
+    let paths = paths::resolve()?;
+    let store = SessionStore::new(&paths.sessions_root);
+    match &args.command {
+        Some(TasksCommand::Bind(bind)) => {
+            let input = bind.as_ref().into();
+            let (declaration, written) =
+                tasks::bind(&store, &bind.session_id, &input, SystemClock.now_ms())?;
+            if args.json {
+                let doc = serde_json::json!({ "declaration": declaration, "written": written });
+                print!("{}", tasks::to_json(&doc)?);
+            } else if written {
+                println!(
+                    "Bound session {} to task {} (declared; not verified).",
+                    bind.session_id, bind.task_id
+                );
+            } else {
+                println!(
+                    "Session {} already carries this binding; nothing written.",
+                    bind.session_id
+                );
+            }
+        }
+        Some(TasksCommand::Show { task_id }) => {
+            // Repository grouping reads the filesystem now (#88) and is
+            // labelled inferred; it is never used as task identity.
+            let entries = tasks::collect_entries(&store, &repo::resolve)?;
+            let Some(view) = tasks::build_task_view(&entries, task_id) else {
+                anyhow::bail!("no recorded session declares task {task_id:?}");
+            };
+            if args.json {
+                print!("{}", tasks::to_json(&view)?);
+            } else {
+                print!("{}", tasks::view_to_text(&view));
+            }
+        }
+        None => {
+            let entries = tasks::collect_entries(&store, &repo::resolve)?;
+            let index = tasks::build_index(&entries);
+            if args.json {
+                print!("{}", tasks::to_json(&index)?);
+            } else {
+                print!("{}", tasks::index_to_text(&index));
+            }
+        }
+    }
     Ok(())
 }
 

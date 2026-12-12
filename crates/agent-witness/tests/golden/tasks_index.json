@@ -1,0 +1,69 @@
+{
+  "schema": "agent-witness.tasks.v1",
+  "contract": "task_context_v1",
+  "scope_note": "Declared context is recorded as stated by a launcher, harness or `tasks bind` after validation; nobody verified it. Observed fields come from hook events. Inferred repository grouping is a presentation aid, not task identity. Sessions are never linked by time proximity, and a session without a declaration belongs to no task.",
+  "sessions_total": 7,
+  "tasks": [
+    {
+      "task_id": "task-0001",
+      "runs": 4,
+      "sessions": 4,
+      "agents": [
+        {
+          "name": "claude-code",
+          "basis": "configured"
+        },
+        {
+          "name": "codex",
+          "basis": "configured"
+        }
+      ],
+      "conflicting_sessions": 0,
+      "first_ts": 1700000000000,
+      "last_ts": 1700000129000
+    },
+    {
+      "task_id": "task-0002",
+      "runs": 2,
+      "sessions": 1,
+      "agents": [
+        {
+          "name": "claude-code",
+          "basis": "configured"
+        }
+      ],
+      "conflicting_sessions": 1,
+      "first_ts": 1700000130000,
+      "last_ts": 1700000134000
+    }
+  ],
+  "undeclared": [
+    {
+      "inferred": {
+        "association": "inferred_repository_grouping",
+        "repository": "project",
+        "repo_path": "/home/user/project"
+      },
+      "identity": false,
+      "session_refs": [
+        "aw:v1:lineage-unrelated"
+      ],
+      "uncitable_session_ids": []
+    }
+  ],
+  "rejected": [
+    {
+      "session_ref": "aw:v1:lineage-rejected",
+      "session_id": "lineage-rejected",
+      "rejected": [
+        {
+          "field": "task_id",
+          "reason": "missing_task_id",
+          "source": "env"
+        }
+      ]
+    }
+  ],
+  "unreadable_declaration_lines": 0,
+  "unsupported_declaration_lines": 0
+}

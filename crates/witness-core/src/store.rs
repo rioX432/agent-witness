@@ -451,6 +451,92 @@ impl SessionStore {
     }
 }
 
+/// Result of reading a session's declared task context sidecar (issue #99).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskDeclarationsRead {
+    /// Declarations of a supported contract version, in file order.
+    pub declarations: Vec<crate::task::TaskDeclaration>,
+    /// Non-empty lines that could not be parsed (counted, never hidden).
+    pub unreadable_lines: usize,
+    /// Parsed lines of a contract version this build does not understand.
+    pub unsupported_lines: usize,
+}
+
+impl SessionStore {
+    /// Append one declared task context to an **existing** session's
+    /// `task-context.jsonl` (owner-only on creation). Returns `Ok(false)`
+    /// without writing when the session directory does not exist (a
+    /// declaration never creates a session) or when the declaration repeats
+    /// one already recorded: any identical `env` declaration, or the latest
+    /// `bind` declaration. Event and raw logs are never touched.
+    pub fn append_task_declaration(
+        &self,
+        session_id: &str,
+        declaration: &crate::task::TaskDeclaration,
+    ) -> Result<bool, StoreError> {
+        validate_session_id(session_id)?;
+        let dir = self.session_dir(session_id);
+        if !dir.is_dir() {
+            return Ok(false);
+        }
+        let existing = self.read_task_declarations(session_id)?;
+        let repeated = match declaration.source {
+            crate::task::DeclarationSource::Env => existing
+                .declarations
+                .iter()
+                .any(|d| d.same_content(declaration)),
+            crate::task::DeclarationSource::Bind => existing
+                .declarations
+                .iter()
+                .rev()
+                .find(|d| d.source == crate::task::DeclarationSource::Bind)
+                .is_some_and(|d| d.same_content(declaration)),
+        };
+        if repeated {
+            return Ok(false);
+        }
+        let path = dir.join(crate::task::TASK_CONTEXT_FILE);
+        let mut line = serde_json::to_string(declaration)?;
+        line.push('\n');
+        let mut file = open_private_append(&path)?;
+        file.write_all(line.as_bytes())
+            .map_err(|e| StoreError::io(&path, e))?;
+        file.flush().map_err(|e| StoreError::io(&path, e))?;
+        Ok(true)
+    }
+
+    /// Read a session's declared task context sidecar. A missing file reads as
+    /// empty (no declaration: context `none`); unreadable and
+    /// unsupported-version lines are counted, never silently dropped.
+    pub fn read_task_declarations(
+        &self,
+        session_id: &str,
+    ) -> Result<TaskDeclarationsRead, StoreError> {
+        validate_session_id(session_id)?;
+        let path = self
+            .session_dir(session_id)
+            .join(crate::task::TASK_CONTEXT_FILE);
+        let (values, unreadable_lines) = read_jsonl::<serde_json::Value>(&path)?;
+        let mut read = TaskDeclarationsRead {
+            unreadable_lines,
+            ..TaskDeclarationsRead::default()
+        };
+        for value in values {
+            if value.get("v").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(crate::task::TASK_CONTEXT_VERSION))
+            {
+                read.unsupported_lines += 1;
+                continue;
+            }
+            match serde_json::from_value(value) {
+                Ok(declaration) => read.declarations.push(declaration),
+                Err(_) => read.unreadable_lines += 1,
+            }
+        }
+        Ok(read)
+    }
+}
+
 /// Owner-only mode for directories the store creates (issue #98).
 #[cfg(unix)]
 const PRIVATE_DIR_MODE: u32 = 0o700;
@@ -1221,6 +1307,74 @@ mod tests {
         ));
         assert!(matches!(
             store.source_fingerprint("a/b"),
+            Err(StoreError::InvalidSessionId(_))
+        ));
+    }
+
+    fn declaration(
+        source: crate::task::DeclarationSource,
+        task: &str,
+    ) -> crate::task::TaskDeclaration {
+        crate::task::DeclarationInput {
+            task_id: Some(task.to_string()),
+            ..Default::default()
+        }
+        .validate(source, 5)
+    }
+
+    #[test]
+    fn task_declarations_never_create_a_session_and_repeats_are_skipped() {
+        use crate::task::DeclarationSource::{Bind, Env};
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        assert!(!store
+            .append_task_declaration("sess-t", &declaration(Env, "t1"))
+            .unwrap());
+        assert!(!tmp.path().join("sess-t").exists());
+
+        store.open("sess-t", 1).unwrap();
+        assert!(store
+            .append_task_declaration("sess-t", &declaration(Env, "t1"))
+            .unwrap());
+        assert!(!store
+            .append_task_declaration("sess-t", &declaration(Env, "t1"))
+            .unwrap());
+        assert!(store
+            .append_task_declaration("sess-t", &declaration(Bind, "t1"))
+            .unwrap());
+        assert!(!store
+            .append_task_declaration("sess-t", &declaration(Bind, "t1"))
+            .unwrap());
+        let read = store.read_task_declarations("sess-t").unwrap();
+        assert_eq!(read.declarations.len(), 2);
+        // The event and raw logs are untouched by declarations.
+        assert!(store.read("sess-t").unwrap().events.is_empty());
+        assert!(store.read_raw("sess-t").unwrap().records.is_empty());
+    }
+
+    #[test]
+    fn task_declaration_sidecar_counts_unreadable_and_unsupported_lines() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        store.open("sess-u", 1).unwrap();
+        assert_eq!(
+            store.read_task_declarations("sess-u").unwrap(),
+            TaskDeclarationsRead::default()
+        );
+        fs::write(
+            tmp.path()
+                .join("sess-u")
+                .join(crate::task::TASK_CONTEXT_FILE),
+            "{\"v\":1,\"source\":\"env\",\"ts\":1,\"context\":{\"task_id\":\"t\"}}\n\
+             not json\n{\"v\":2,\"source\":\"env\"}\n{\"v\":1,\"source\":\"nope\",\"ts\":1}\n",
+        )
+        .unwrap();
+        let read = store.read_task_declarations("sess-u").unwrap();
+        assert_eq!(read.declarations.len(), 1);
+        assert_eq!(read.unreadable_lines, 2);
+        assert_eq!(read.unsupported_lines, 1);
+        assert!(matches!(
+            store.read_task_declarations("../x"),
             Err(StoreError::InvalidSessionId(_))
         ));
     }

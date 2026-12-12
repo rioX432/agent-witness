@@ -10,6 +10,7 @@
 //!   selector `@live`, `ls --live`, and `top`).
 //! - [`receiver`]: adapter that persists raw + normalized records together.
 //! - [`selector`]: pure resolution of session selectors (shared by show/report).
+//! - [`task`]: declared task/run context contract (`task_context` v1, issue #99).
 //! - [`transcript`]: best-effort, versioned secondary adapter over the session
 //!   transcript file (supplements context hooks do not surface).
 //!
@@ -25,6 +26,7 @@ pub mod receiver;
 pub mod retention;
 pub mod selector;
 pub mod store;
+pub mod task;
 pub mod transcript;
 
 pub use capture::{CaptureProfile, CAPTURE_MINIMAL_V1};
@@ -43,7 +45,7 @@ pub use selector::{
 };
 pub use store::{
     FileFingerprint, RawRead, RawRecord, SessionMeta, SessionRead, SessionStore, SessionWriter,
-    SourceFingerprint, StoreError,
+    SourceFingerprint, StoreError, TaskDeclarationsRead,
 };
 pub use transcript::{
     aggregate_transcript_usage, parse_transcript, ModelUsage, SessionUsage, TranscriptRead,

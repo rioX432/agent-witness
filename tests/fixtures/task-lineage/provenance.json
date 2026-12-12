@@ -1,0 +1,9 @@
+{
+  "scenario": "task-lineage",
+  "provenance": "synthetic",
+  "description": "Hand-written task/run lineage scenario (issue #99): a Claude Code run, its retry with an observed subagent, a Codex handoff bound with `tasks bind`, a declared Codex worker run, an unrelated concurrent session in the same repository, an env/bind conflict, and a declaration without a task id. Not recorded from live sessions.",
+  "contract_source": "docs/adr/0010-task-run-lineage.md",
+  "sanitized_by": "Hand-authored with fixture placeholders; no real paths, ids or secrets.",
+  "session_count": 7,
+  "notes": "Whether Claude Code and Codex pass every variable of the launching environment to hook commands was not verified in a live session (#97). Hook payload shapes follow the existing synthetic subagent and Codex fixtures."
+}
