@@ -155,40 +155,55 @@ pub struct FinalMessageFacts {
 /// the minimal capture profile omitted also counts, so an omitted message is
 /// reported as omitted instead of looking absent.
 pub fn final_message_facts(events: &[AgentEvent]) -> FinalMessageFacts {
-    for event in events
+    match final_stop(events) {
+        Some((event, Some(message))) => FinalMessageFacts {
+            state: FinalMessageState::Stored,
+            mentions_tests: mentions_tests(message),
+            mentions_builds: mentions_builds(message),
+            stop_raw_ref: event.raw_event_ref.clone(),
+        },
+        Some((event, None)) => FinalMessageFacts {
+            state: FinalMessageState::OmittedByCapture,
+            stop_raw_ref: event.raw_event_ref.clone(),
+            ..FinalMessageFacts::default()
+        },
+        None => FinalMessageFacts::default(),
+    }
+}
+
+/// The final message of a session as [`final_message_facts`] reads it: the
+/// text of the same root `Stop`, returned only when that state is
+/// [`FinalMessageState::Stored`]. When the last such `Stop` had its message
+/// omitted by capture, this is `None` even if an earlier `Stop` stored one, so
+/// the text never comes from a different event than the state. For callers
+/// that show it on request only (`digest --task --with-final-messages`).
+pub fn final_message_text(events: &[AgentEvent]) -> Option<String> {
+    match final_stop(events) {
+        Some((_, Some(message))) => Some(message.to_string()),
+        _ => None,
+    }
+}
+
+/// The last root `Stop` that stored a non-empty message (`Some(text)`) or had
+/// it omitted by the minimal capture profile (`None`): the one rule shared by
+/// [`final_message_facts`] and [`final_message_text`].
+fn final_stop(events: &[AgentEvent]) -> Option<(&AgentEvent, Option<&str>)> {
+    events
         .iter()
         .rev()
         .filter(|e| e.kind == EventKind::Stop && e.payload.get(FIELD_AGENT_ID).is_none())
-    {
-        let raw = event.raw_event_ref.clone();
-        if let Some(message) = event
-            .payload
-            .get(FIELD_LAST_MESSAGE)
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-        {
-            return FinalMessageFacts {
-                state: FinalMessageState::Stored,
-                mentions_tests: mentions_tests(message),
-                mentions_builds: mentions_builds(message),
-                stop_raw_ref: raw,
-            };
-        }
-        if agent_witness_core::capture::is_omitted(&event.payload, FIELD_LAST_MESSAGE) {
-            return FinalMessageFacts {
-                state: FinalMessageState::OmittedByCapture,
-                stop_raw_ref: raw,
-                ..FinalMessageFacts::default()
-            };
-        }
-    }
-    FinalMessageFacts::default()
-}
-
-/// The full final message of a session (the claim panel's rule), for callers
-/// that show it on request only (`digest --task --with-final-messages`).
-pub fn final_message_text(events: &[AgentEvent]) -> Option<String> {
-    last_final_message(events)
+        .find_map(|event| {
+            if let Some(message) = event
+                .payload
+                .get(FIELD_LAST_MESSAGE)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                return Some((event, Some(message)));
+            }
+            agent_witness_core::capture::is_omitted(&event.payload, FIELD_LAST_MESSAGE)
+                .then_some((event, None))
+        })
 }
 
 /// The last root `Stop` event's `last_assistant_message`, if any is a non-empty
@@ -213,22 +228,37 @@ fn last_final_message(events: &[AgentEvent]) -> Option<String> {
         })
 }
 
-/// Test-like commands over the recorded Bash calls, in call order.
-fn collect_test_commands(entries: &[TimelineEntry]) -> Vec<TestCommandRun> {
+/// Timeline tool rows that carry a recorded `tool_input.command`, with that
+/// command, in call order. Every tool row counts, including an orphan
+/// `PostToolUse` / `PostToolUseFailure` whose call was not recorded: the one
+/// source of commands for the claim panel, the digest and `digest --task`.
+pub(crate) fn recorded_commands(
+    entries: &[TimelineEntry],
+) -> impl Iterator<Item = (&TimelineEntry, &str)> {
     entries
         .iter()
         .filter(|e| e.tool_status.is_some())
-        .filter_map(|entry| {
-            let command = tool_input_str(&entry.call, FIELD_COMMAND)?;
+        .filter_map(|entry| Some((entry, tool_input_str(&entry.call, FIELD_COMMAND)?)))
+}
+
+/// The status label of a tool row; `no-result` when its call is unpaired.
+pub(crate) fn status_label(entry: &TimelineEntry) -> &'static str {
+    entry
+        .tool_status
+        .map(ToolStatus::json_label)
+        .unwrap_or("no-result")
+}
+
+/// Test-like commands over the recorded Bash calls, in call order.
+fn collect_test_commands(entries: &[TimelineEntry]) -> Vec<TestCommandRun> {
+    recorded_commands(entries)
+        .filter_map(|(entry, command)| {
             let kind = classify_command(command)?;
             Some(TestCommandRun {
                 agent: entry.agent,
                 command: one_line(command),
                 kind: kind.label(),
-                status: entry
-                    .tool_status
-                    .map(ToolStatus::json_label)
-                    .unwrap_or("no-result"),
+                status: status_label(entry),
                 attribution: entry.attribution,
                 observed: entry.observed.as_ref().map(ObservedOutcomeView::from),
             })
@@ -706,6 +736,38 @@ mod tests {
         assert_eq!(silent_facts.state, FinalMessageState::NotRecorded);
         assert_eq!(final_message_facts(&[]), FinalMessageFacts::default());
         assert_eq!(final_message_text(&silent), None);
+    }
+
+    #[test]
+    fn final_message_text_comes_from_the_same_stop_as_the_facts() {
+        let marker = agent_witness_core::capture::capture_marker(
+            "minimal",
+            &[FIELD_LAST_MESSAGE.to_string()],
+        );
+        let later_omitted = vec![
+            stop(1, json!({"last_assistant_message": "Tests pass."})),
+            stop(2, json!({ "capture": marker })),
+        ];
+        let later_stored = vec![
+            stop(1, json!({ "capture": marker })),
+            stop(2, json!({"last_assistant_message": "Built it."})),
+        ];
+
+        let omitted_facts = final_message_facts(&later_omitted);
+        let stored_facts = final_message_facts(&later_stored);
+
+        assert_eq!(omitted_facts.state, FinalMessageState::OmittedByCapture);
+        assert_eq!(
+            final_message_text(&later_omitted),
+            None,
+            "an earlier Stop's text never stands in for an omitted final message"
+        );
+        assert_eq!(stored_facts.state, FinalMessageState::Stored);
+        assert_eq!(stored_facts.stop_raw_ref.as_deref(), Some("raw-2"));
+        assert_eq!(
+            final_message_text(&later_stored).as_deref(),
+            Some("Built it.")
+        );
     }
 
     #[test]

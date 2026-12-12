@@ -601,22 +601,40 @@ pub fn markdown_lines(s: &InterventionSummary) -> Vec<String> {
     ]
 }
 
+/// Milliseconds per minute, for stating the stale-wait threshold in minutes.
+const MS_PER_MINUTE: i64 = 60_000;
+
+/// The stale-wait threshold ([`liveness::DEFAULT_STALE_WAIT_MS`]) in whole
+/// minutes, as stated in the scope lines and the docs.
+pub fn stale_wait_minutes() -> i64 {
+    liveness::DEFAULT_STALE_WAIT_MS / MS_PER_MINUTE
+}
+
 /// Scope lines explaining every number above, for the digest's Scope section.
-pub const SCOPE_LINES: &[&str] = &[
-    "Intervention facts count recorded hook events. A prompt after a session's first is a \
-     recorded `UserPromptSubmit`; whether a person or a script submitted it is not recorded.",
-    "Permission requests are not paired with decisions; automatic denials are Claude Code \
-     auto-mode `PermissionDenied` hooks, and a manual refusal is not recorded as such. \
-     Permission-prompt notifications can describe the same dialog as a request, so the two are \
-     never added together.",
-    "Wait and question times are receive-time differences between recorded hook events (to the \
-     next event that changes activity, or to the paired result). They are not how long a \
-     person took, and a person's presence is not observed. A wait or question with nothing \
-     recorded after it has an unknown time; after 30 minutes of silence a trailing wait is \
-     labelled stale_wait (inferred).",
-    "Worker (subagent) events are counted once, as workers, inside the session that recorded \
-     them; no session's facts are added to another's.",
-];
+/// The stale-wait threshold is derived from [`liveness::DEFAULT_STALE_WAIT_MS`].
+pub fn scope_lines() -> Vec<String> {
+    vec![
+        "Intervention facts count recorded hook events. A prompt after a session's first is a \
+         recorded `UserPromptSubmit`; whether a person or a script submitted it is not recorded."
+            .to_string(),
+        "Permission requests are not paired with decisions; automatic denials are Claude Code \
+         auto-mode `PermissionDenied` hooks, and a manual refusal is not recorded as such. \
+         Permission-prompt notifications can describe the same dialog as a request, so the two \
+         are never added together."
+            .to_string(),
+        format!(
+            "Wait and question times are receive-time differences between recorded hook events \
+             (to the next event that changes activity, or to the paired result). They are not \
+             how long a person took, and a person's presence is not observed. A wait or question \
+             with nothing recorded after it has an unknown time; after {} minutes of silence a \
+             trailing wait is labelled stale_wait (inferred).",
+            stale_wait_minutes()
+        ),
+        "Worker (subagent) events are counted once, as workers, inside the session that recorded \
+         them; no session's facts are added to another's."
+            .to_string(),
+    ]
+}
 
 #[cfg(test)]
 mod tests {

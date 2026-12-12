@@ -100,15 +100,29 @@ fn digest_of(store: &SessionStore) -> DigestReport {
 }
 
 fn task_digest(store: &SessionStore, name: &str, finals: bool) -> digest_task::TaskDigestReport {
-    digest_task::collect(
-        store,
-        name,
-        None,
-        now_ms(),
-        finals,
-        &repo::resolve_without_fs,
-    )
-    .unwrap()
+    task_digest_in(store, name, finals, None, &ZoneContext::utc()).unwrap()
+}
+
+fn task_digest_in(
+    store: &SessionStore,
+    name: &str,
+    finals: bool,
+    since_ms: Option<i64>,
+    zone: &ZoneContext,
+) -> anyhow::Result<digest_task::TaskDigestReport> {
+    let window = DigestWindow {
+        now_ms: now_ms(),
+        since_ms,
+        mode: if since_ms.is_some() {
+            WindowMode::Since {
+                span_ms: now_ms() - since_ms.unwrap_or_default(),
+            }
+        } else {
+            WindowMode::All
+        },
+        zone,
+    };
+    digest_task::collect(store, name, &window, finals, &repo::resolve_without_fs)
 }
 
 fn check_golden(name: &str, actual: &str) {
@@ -241,33 +255,97 @@ fn intervention_and_wait_facts_are_separated_with_known_and_unknown_times() {
     assert!(iv["questions"].get("refs").is_none());
 }
 
+/// Every numeric leaf under `value`, keyed by its dotted path (`refs` skipped).
+fn numeric_leaves(value: &Value, prefix: &str, out: &mut BTreeMap<String, Option<i64>>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                if key == "refs" {
+                    continue;
+                }
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                numeric_leaves(child, &path, out);
+            }
+        }
+        Value::Number(n) => {
+            out.insert(prefix.to_string(), n.as_i64());
+        }
+        Value::Null => {
+            out.insert(prefix.to_string(), None);
+        }
+        _ => {}
+    }
+}
+
 #[test]
 fn nested_workers_and_roll_ups_are_never_double_counted() {
     let tmp = tempfile::TempDir::new().unwrap();
     let report = json(&digest_of(&replay(tmp.path())));
-    let totals = &report["totals"]["interventions"];
-    let sum = |items: &Value, key: &str| -> u64 {
-        items
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| i["interventions"][key]["total"].as_u64().unwrap())
-            .sum()
-    };
+    let mut totals = BTreeMap::new();
+    numeric_leaves(&report["totals"]["interventions"], "", &mut totals);
     let tasks: Vec<Value> = report["repositories"]
         .as_array()
         .unwrap()
         .iter()
         .flat_map(|r| r["tasks"].as_array().unwrap().clone())
         .collect();
-    for key in ["prompts_after_first", "interrupts", "permission_requests"] {
-        let total = totals[key]["total"].as_u64().unwrap();
-        assert_eq!(sum(&report["agents"], key), total, "{key} by agent");
-        assert_eq!(sum(&report["repositories"], key), total, "{key} by repo");
-        assert_eq!(
-            sum(&Value::Array(tasks.clone()), key),
-            total,
-            "{key} by task"
+    let levels = [
+        ("agent", report["agents"].as_array().unwrap().clone()),
+        (
+            "repository",
+            report["repositories"].as_array().unwrap().clone(),
+        ),
+        ("task", tasks.clone()),
+    ];
+    // Every fact (counts, wait episodes and times, question gaps, denials,
+    // notifications) sums to the total at each roll-up level; a maximum is
+    // the maximum of the parts, never a sum.
+    for (level, items) in &levels {
+        let leaves: Vec<BTreeMap<String, Option<i64>>> = items
+            .iter()
+            .map(|item| {
+                let mut leaves = BTreeMap::new();
+                numeric_leaves(&item["interventions"], "", &mut leaves);
+                leaves
+            })
+            .collect();
+        for (key, total) in &totals {
+            let parts = leaves.iter().map(|l| l.get(key).copied().flatten());
+            let rolled = if key.ends_with("_max_ms") {
+                parts.flatten().max()
+            } else {
+                Some(parts.map(Option::unwrap_or_default).sum())
+            };
+            assert_eq!(rolled, *total, "{key} by {level}");
+        }
+    }
+    for key in [
+        "sessions",
+        "prompts_after_first.total",
+        "interrupts.total",
+        "permission_requests.total",
+        "automatic_denials.total",
+        "permission_prompt_notifications.total",
+        "input_wait_notifications.total",
+        "permission_waits.episodes",
+        "permission_waits.elapsed_unknown",
+        "permission_waits.stale_wait_inferred",
+        "permission_waits.known_elapsed_total_ms",
+        "input_waits.episodes",
+        "input_waits.known_elapsed_total_ms",
+        "questions.asked",
+        "questions.worker_calls",
+        "questions.gap_unknown",
+        "questions.known_gap_total_ms",
+        "questions.known_gap_max_ms",
+    ] {
+        assert!(
+            totals.get(key).copied().flatten().unwrap_or_default() > 0,
+            "{key} must be covered by the scenario and checked above"
         );
     }
     let sessions: u64 = report["agents"]
@@ -437,4 +515,121 @@ fn task_view_falls_back_to_the_inferred_checkout_and_says_so() {
     assert!(md.contains("Selection: inferred checkout `/home/user/project-c`"));
     assert!(md.contains("Final message: not stored (minimal capture profile)"));
     check_golden("digest_task_inferred.md", &md);
+}
+
+#[test]
+fn task_view_states_its_window_and_what_the_window_left_out() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let store = replay(tmp.path());
+    let retry_start = scenario()["sessions"][1]["hooks"][0]["ts"]
+        .as_i64()
+        .unwrap();
+
+    let report = task_digest_in(
+        &store,
+        TASK_ID,
+        false,
+        Some(retry_start),
+        &ZoneContext::utc(),
+    )
+    .unwrap();
+
+    let ids: Vec<&str> = report
+        .sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, ["iv-claude-retry"]);
+    assert_eq!(report.window.since_ms, Some(retry_start));
+    assert_eq!(report.selection.outside_window.started_before, 1);
+    assert_eq!(report.selection.outside_window.unknown_start, 0);
+    let md = digest_task::to_markdown(&report);
+    assert!(md.contains("Every recorded session of one task in this window"));
+    assert!(md.contains("- Window: since "));
+    assert!(md.contains(
+        "Sessions of this task outside the window (not shown): 1 started earlier, 0 with an \
+         unknown start"
+    ));
+    let json: Value = serde_json::from_str(&digest_task::to_json(&report).unwrap()).unwrap();
+    assert_eq!(json["window"]["since_ms"], retry_start);
+    assert_eq!(json["window"]["time_zone"], "UTC");
+    assert_eq!(json["selection"]["outside_window"]["started_before"], 1);
+}
+
+#[test]
+fn a_declared_task_id_outside_the_window_is_reported_not_replaced_by_checkout_matching() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let store = replay(tmp.path());
+    // After both task-iv sessions started; other sessions are in the window.
+    let since = scenario()["sessions"][2]["hooks"][0]["ts"]
+        .as_i64()
+        .unwrap();
+
+    let error = task_digest_in(&store, TASK_ID, false, Some(since), &ZoneContext::utc())
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        error.contains("declared by 2 recorded session(s)"),
+        "{error}"
+    );
+    assert!(
+        error.contains("never replaced by checkout matching"),
+        "{error}"
+    );
+}
+
+#[test]
+fn task_view_times_follow_the_digest_time_zone() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let store = replay(tmp.path());
+    let tokyo = ZoneContext::named("Asia/Tokyo").unwrap();
+
+    let report = task_digest_in(&store, TASK_ID, false, None, &tokyo).unwrap();
+
+    assert_eq!(report.window.time_zone, "Asia/Tokyo");
+    let start = report.sessions[0].start_local.as_deref().unwrap();
+    assert!(start.ends_with("+09:00"), "{start}");
+    let md = digest_task::to_markdown(&report);
+    assert!(md.contains(start));
+    assert!(md.contains("Times are in Asia/Tokyo"));
+    assert!(!md.contains("All times are UTC"));
+    assert!(!md.contains("in this window"));
+}
+
+#[test]
+fn the_stale_wait_threshold_in_docs_and_scope_matches_the_liveness_constant() {
+    let minutes = agent_witness::interventions::stale_wait_minutes();
+    assert_eq!(
+        minutes * 60_000,
+        agent_witness_core::liveness::DEFAULT_STALE_WAIT_MS
+    );
+    let phrase = format!("after {minutes} minutes of silence");
+    assert!(agent_witness::interventions::scope_lines()
+        .iter()
+        .any(|l| l.contains(&phrase)));
+    for doc in ["README.md", "docs/claims.md"] {
+        let text = std::fs::read_to_string(repo_root().join(doc)).unwrap();
+        let mut stated = 0;
+        for (i, _) in text.match_indices(" minutes") {
+            let before = &text[..i];
+            let digits: String = before
+                .chars()
+                .rev()
+                .take_while(char::is_ascii_digit)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            if !digits.is_empty() {
+                assert_eq!(
+                    digits,
+                    minutes.to_string(),
+                    "{doc} states another threshold"
+                );
+                stated += 1;
+            }
+        }
+        assert!(stated > 0, "{doc} no longer states the threshold");
+    }
 }

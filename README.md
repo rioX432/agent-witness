@@ -440,6 +440,14 @@ the counts of recorded `gh pr create` and `git push` commands — recorded
 commands, not proof that a pull request or push exists. Final messages are
 omitted unless `--with-final-messages` is passed.
 
+`--today` / `--week` / `--since` keep the sessions that started in the window,
+as in the main digest (a session with an unknown start is outside every
+window). The report states the window and its zone, and how many of the task's
+sessions it left out; `--tz` / `--local` set the zone its times are shown in.
+When the name is a declared task id but none of its sessions started in the
+window, the command says so and fails instead of falling back to checkout
+matching.
+
 ## Checking an audit's citations: `check-citations`
 
 When an agent writes an audit (for example the

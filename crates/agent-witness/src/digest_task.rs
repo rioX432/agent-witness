@@ -7,13 +7,22 @@
 //!    declared context names `<name>` as its task id, exactly the sessions that
 //!    declare it are shown (a `conflicting` session is shown when one of its
 //!    declarations names it, with its status). Undeclared sessions in the same
-//!    checkout are not added: a declaration is the only task identity.
+//!    checkout are not added: a declaration is the only task identity. When the
+//!    id is declared only by sessions outside the window, the command fails
+//!    and says so; it never falls back to checkout matching, because that
+//!    would silently swap a declared identity for an inferred grouping.
 //! 2. **Inferred checkout** (#88). Otherwise `<name>` is matched against each
 //!    session's checkout (the digest's task grouping): its full path, or its
 //!    last path component. A name whose last component matches several
 //!    checkouts is refused with the candidates listed. This selection is
 //!    labelled inferred, and it is a presentation grouping, not identity:
 //!    unrelated sessions in one checkout are shown together.
+//!
+//! **Window.** `--today` / `--week` / `--since` keep the sessions whose start
+//! falls inside the window, exactly as the main digest does; a session with
+//! an unknown start is outside every window. The window, its zone and how
+//! many of the task's sessions it left out are stated in the report, and
+//! times are shown in the `--tz` / `--local` zone like the main digest.
 //!
 //! Each session lists its agent, its test-like commands with their recorded
 //! status, and the recorded `gh pr create` / `git push` commands. A recorded
@@ -27,29 +36,30 @@ use std::collections::BTreeSet;
 
 use agent_witness_core::capture;
 use agent_witness_core::task::{self, ContextStatus, ResolvedContext};
-use agent_witness_core::{session_agent, AgentEvent, AgentIdentity, EventKind, SessionStore};
+use agent_witness_core::{session_agent, AgentEvent, AgentIdentity, SessionStore};
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::citations::{event_ref, session_ref};
-use crate::claim::{final_message_facts, final_message_text, FinalMessageState};
-use crate::digest::{tension_restatement, TestActivity};
+use crate::claim::{
+    final_message_facts, final_message_text, recorded_commands, status_label, FinalMessageState,
+};
+use crate::digest::{
+    tension_restatement, window_descriptor, window_sentence, DigestWindow, TestActivity,
+    WindowDescriptor,
+};
 use crate::interventions::{self, InterventionSummary};
 use crate::repo::{self, RepoBasis, RepoResolution};
 use crate::report::agent_label;
 use crate::testcmd::{classify_command, publish_commands, PublishKind};
 use crate::timefmt::{format_duration_ms, format_utc};
-use crate::timeline::{build_timeline, ToolStatus};
+use crate::timeline::build_timeline;
 
 /// Version tag of the `digest --task --json` document.
 pub const TASK_DIGEST_SCHEMA: &str = "agent-witness.digest-task.v1";
 /// Payload key holding the working directory in hook payloads.
 const FIELD_CWD: &str = "cwd";
-/// `tool_input` field carrying a shell command.
-const FIELD_COMMAND: &str = "command";
-/// Top-level payload field wrapping a tool call's arguments.
-const FIELD_TOOL_INPUT: &str = "tool_input";
 
 /// Stated in every task digest.
 pub const SCOPE_NOTE: &str = "Sessions are selected by a declared task id when any session \
@@ -99,6 +109,40 @@ pub struct Selection {
     pub inferred_as_of_now: bool,
     /// Selected session ids, in time order.
     pub session_ids: Vec<String>,
+    /// Sessions of this task (same declared id, or same checkout) that the
+    /// window left out. Both zero when no window applies.
+    pub outside_window: OutsideWindow,
+}
+
+/// Sessions of the selected task that a window excluded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct OutsideWindow {
+    /// Sessions whose start is before the window.
+    pub started_before: usize,
+    /// Sessions with an unknown start (outside every window).
+    pub unknown_start: usize,
+}
+
+impl OutsideWindow {
+    fn count<'a>(excluded: impl Iterator<Item = &'a Candidate>) -> Self {
+        let mut out = Self::default();
+        for c in excluded {
+            if c.start_ms.is_some() {
+                out.started_before += 1;
+            } else {
+                out.unknown_start += 1;
+            }
+        }
+        out
+    }
+
+    fn total(self) -> usize {
+        self.started_before + self.unknown_start
+    }
+}
+
+fn declares(c: &Candidate, name: &str) -> bool {
+    c.context.memberships.iter().any(|m| m.task_id == name)
 }
 
 fn sort_key(c: &Candidate) -> (i64, String) {
@@ -106,25 +150,28 @@ fn sort_key(c: &Candidate) -> (i64, String) {
 }
 
 /// Choose the sessions of task `name` (see the module docs for precedence).
-/// Candidates outside the window (`since_ms`) are ignored. Errors when nothing
-/// matches, or when a short checkout name is ambiguous.
+/// Candidates outside the window (`since_ms`) are not selected; how many of the
+/// task's sessions that left out is returned in [`Selection::outside_window`].
+/// Errors when nothing matches, when a short checkout name is ambiguous, or
+/// when the declared task id exists only outside the window.
 pub fn select_sessions(
     candidates: &[Candidate],
     name: &str,
     since_ms: Option<i64>,
     resolve_repo: &dyn Fn(&str) -> RepoResolution,
 ) -> Result<Selection> {
-    let mut in_window: Vec<&Candidate> = candidates
+    let (mut in_window, outside): (Vec<&Candidate>, Vec<&Candidate>) = candidates
         .iter()
-        .filter(|c| since_ms.is_none_or(|since| c.start_ms.is_some_and(|s| s >= since)))
-        .collect();
+        .partition(|c| since_ms.is_none_or(|since| c.start_ms.is_some_and(|s| s >= since)));
     in_window.sort_by_key(|c| sort_key(c));
 
     let declared: Vec<String> = in_window
         .iter()
-        .filter(|c| c.context.memberships.iter().any(|m| m.task_id == name))
+        .filter(|c| declares(c, name))
         .map(|c| c.session_id.clone())
         .collect();
+    let declared_outside =
+        OutsideWindow::count(outside.iter().copied().filter(|c| declares(c, name)));
     if !declared.is_empty() {
         return Ok(Selection {
             basis: SelectionBasis::DeclaredTaskId,
@@ -133,7 +180,19 @@ pub fn select_sessions(
             repo_basis: None,
             inferred_as_of_now: false,
             session_ids: declared,
+            outside_window: declared_outside,
         });
+    }
+    if declared_outside.total() > 0 {
+        return Err(anyhow!(
+            "task id {name:?} is declared by {} recorded session(s), none of which started in \
+             this window ({} started earlier, {} have an unknown start); widen the window or \
+             drop --today/--week/--since. A declared task id is never replaced by checkout \
+             matching",
+            declared_outside.total(),
+            declared_outside.started_before,
+            declared_outside.unknown_start
+        ));
     }
 
     let resolved: Vec<(&Candidate, RepoResolution)> = in_window
@@ -180,6 +239,11 @@ pub fn select_sessions(
         .filter(|(_, r)| r.task_path == checkout)
         .collect();
     let first = members.first().map(|(_, r)| r.clone());
+    let outside_window = OutsideWindow::count(outside.iter().copied().filter(|c| {
+        c.first_cwd
+            .as_deref()
+            .is_some_and(|cwd| resolve_repo(cwd).task_path == checkout)
+    }));
     Ok(Selection {
         basis: SelectionBasis::InferredCheckout,
         attribution: "inferred",
@@ -187,6 +251,7 @@ pub fn select_sessions(
         repo_basis: first.as_ref().map(|r| r.basis),
         inferred_as_of_now: members.iter().any(|(_, r)| r.inferred_as_of_now),
         session_ids: members.iter().map(|(c, _)| c.session_id.clone()).collect(),
+        outside_window,
     })
 }
 
@@ -242,6 +307,10 @@ pub struct TaskSession {
     pub context_status: ContextStatus,
     /// Recorded start.
     pub start_ms: Option<i64>,
+    /// The start as civil time with offset in the report's zone; absent for
+    /// UTC (like the main digest's window bounds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_local: Option<String>,
     /// First-to-last event wall-span.
     pub duration_ms: i64,
     /// First recorded cwd.
@@ -299,6 +368,8 @@ pub struct TaskDigestReport {
     pub schema: &'static str,
     /// The requested name.
     pub task: String,
+    /// The window and zone, as in the main digest.
+    pub window: WindowDescriptor,
     /// How sessions were selected.
     pub selection: Selection,
     /// Whether final messages were requested.
@@ -311,37 +382,28 @@ pub struct TaskDigestReport {
     pub scope_note: &'static str,
 }
 
-fn tool_input_command(event: &AgentEvent) -> Option<&str> {
-    event
-        .payload
-        .get(FIELD_TOOL_INPUT)
-        .and_then(|i| i.get(FIELD_COMMAND))
-        .and_then(Value::as_str)
-}
-
 fn one_line(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
 
-/// Build one session's row. Pure.
-fn task_session(input: &TaskSessionInput, now_ms: i64, with_final: bool) -> TaskSession {
+/// Build one session's row. Pure. Commands come from the same timeline rows as
+/// the main digest's test activity ([`recorded_commands`]), so an orphan
+/// result that carries its command is counted here too.
+fn task_session(
+    input: &TaskSessionInput,
+    window: &DigestWindow<'_>,
+    with_final: bool,
+) -> TaskSession {
     let events = &input.events;
+    let now_ms = window.now_ms;
     let mut test_commands = Vec::new();
     let mut test_activity = TestActivity::default();
     let mut publish = Vec::new();
-    for entry in build_timeline(events)
-        .iter()
-        .filter(|e| e.call.kind == EventKind::ToolCall)
-    {
-        let Some(command) = tool_input_command(&entry.call) else {
-            continue;
-        };
-        let status = entry
-            .tool_status
-            .unwrap_or(ToolStatus::NoResult)
-            .json_label();
+    let timeline = build_timeline(events);
+    for (entry, command) in recorded_commands(&timeline) {
+        let status = status_label(entry);
         let evidence_ref = event_ref(&input.session_id, entry.call.raw_event_ref.as_deref());
         if let Some(kind) = classify_command(command) {
             test_activity.record(kind.label(), status);
@@ -375,12 +437,16 @@ fn task_session(input: &TaskSessionInput, now_ms: i64, with_final: bool) -> Task
         && !mentions.is_empty()
         && test_activity.ok + test_activity.completed == 0)
         .then(|| tension_restatement(&mentions, &test_activity));
+    let start_ms = input.created_ts.or_else(|| events.first().map(|e| e.ts));
     TaskSession {
         session_ref: session_ref(&input.session_id),
         session_id: input.session_id.clone(),
         agent: session_agent(events),
         context_status: input.context_status,
-        start_ms: input.created_ts.or_else(|| events.first().map(|e| e.ts)),
+        start_ms,
+        start_local: start_ms
+            .filter(|_| !window.zone.is_utc())
+            .map(|ms| window.zone.format(ms)),
         duration_ms: match (events.first(), events.last()) {
             (Some(a), Some(b)) => (b.ts - a.ts).max(0),
             _ => 0,
@@ -416,14 +482,14 @@ pub fn build_task_digest(
     name: &str,
     selection: Selection,
     inputs: &[TaskSessionInput],
-    now_ms: i64,
+    window: &DigestWindow<'_>,
     with_final_messages: bool,
 ) -> TaskDigestReport {
     let mut sessions: Vec<TaskSession> = selection
         .session_ids
         .iter()
         .filter_map(|id| inputs.iter().find(|i| &i.session_id == id))
-        .map(|i| task_session(i, now_ms, with_final_messages))
+        .map(|i| task_session(i, window, with_final_messages))
         .collect();
     sessions.sort_by_key(|s| (s.start_ms.unwrap_or(i64::MAX), s.session_id.clone()));
     let mut totals = TaskTotals::default();
@@ -439,6 +505,7 @@ pub fn build_task_digest(
     TaskDigestReport {
         schema: TASK_DIGEST_SCHEMA,
         task: name.to_string(),
+        window: window_descriptor(window),
         selection,
         final_messages_included: with_final_messages,
         sessions,
@@ -451,8 +518,7 @@ pub fn build_task_digest(
 pub fn collect(
     store: &SessionStore,
     name: &str,
-    since_ms: Option<i64>,
-    now_ms: i64,
+    window: &DigestWindow<'_>,
     with_final_messages: bool,
     resolve_repo: &dyn Fn(&str) -> RepoResolution,
 ) -> Result<TaskDigestReport> {
@@ -473,7 +539,7 @@ pub fn collect(
             context,
         });
     }
-    let selection = select_sessions(&candidates, name, since_ms, resolve_repo)?;
+    let selection = select_sessions(&candidates, name, window.since_ms, resolve_repo)?;
     let mut inputs = Vec::new();
     for id in &selection.session_ids {
         let read = store.read(id)?;
@@ -493,7 +559,7 @@ pub fn collect(
         name,
         selection,
         &inputs,
-        now_ms,
+        window,
         with_final_messages,
     ))
 }
@@ -568,8 +634,9 @@ fn context_label(status: ContextStatus) -> &'static str {
 
 fn render_session(out: &mut String, index: usize, s: &TaskSession, with_final: bool) {
     let start = s
-        .start_ms
-        .map(format_utc)
+        .start_local
+        .clone()
+        .or_else(|| s.start_ms.map(format_utc))
         .unwrap_or_else(|| "start unknown".to_string());
     push(
         out,
@@ -674,16 +741,35 @@ pub fn to_markdown(report: &TaskDigestReport) -> String {
     let mut out = String::new();
     push(&mut out, &format!("# Task digest: {}", report.task));
     push(&mut out, "");
+    let windowed = report.window.since_ms.is_some();
     push(
         &mut out,
-        "_Every recorded session of one task, in time order. Observation only: recorded \
-         commands and their recorded status, never a verdict._",
+        &format!(
+            "_Every recorded session of one task{}, in time order. Observation only: recorded \
+             commands and their recorded status, never a verdict._",
+            if windowed { " in this window" } else { "" }
+        ),
     );
     push(&mut out, "");
     push(
         &mut out,
+        &format!("- Window: {}", window_sentence(&report.window)),
+    );
+    push(
+        &mut out,
         &format!("- {}", selection_line(&report.selection, &report.task)),
     );
+    if windowed {
+        let o = report.selection.outside_window;
+        push(
+            &mut out,
+            &format!(
+                "- Sessions of this task outside the window (not shown): {} started earlier, {} \
+                 with an unknown start",
+                o.started_before, o.unknown_start
+            ),
+        );
+    }
     let t = &report.totals;
     push(&mut out, &format!("- Sessions: {}", t.sessions));
     push(
@@ -730,12 +816,19 @@ pub fn to_markdown(report: &TaskDigestReport) -> String {
     push(&mut out, "## Scope");
     push(&mut out, "");
     push(&mut out, &format!("- {SCOPE_NOTE}"));
-    for line in interventions::SCOPE_LINES {
+    for line in interventions::scope_lines() {
         push(&mut out, &format!("- {line}"));
     }
+    let times = match &report.window.local {
+        Some(_) => format!(
+            "Times are in {} (with offsets); sessions are included by their start instant.",
+            report.window.time_zone
+        ),
+        None => "All times are UTC.".to_string(),
+    };
     push(
         &mut out,
-        "- Per-event `aw:v1:` references are in `--json`. All times are UTC.",
+        &format!("- Per-event `aw:v1:` references are in `--json`. {times}"),
     );
     out
 }
@@ -743,7 +836,10 @@ pub fn to_markdown(report: &TaskDigestReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::digest::{WindowMode, ZoneContext};
     use agent_witness_core::task::{DeclarationInput, DeclarationSource};
+    use agent_witness_core::{AgentName, Attribution, EventKind, Source, CONFIDENCE_CERTAIN};
+    use serde_json::json;
 
     fn candidate(id: &str, start: i64, cwd: Option<&str>, task: Option<&str>) -> Candidate {
         let declarations: Vec<_> = task
@@ -821,6 +917,79 @@ mod tests {
         assert!(none.is_err());
     }
 
+    fn hook_event(ts: i64, kind: EventKind, payload: Value) -> AgentEvent {
+        let mut event = AgentEvent::new(
+            ts,
+            "s1",
+            Source::Hooks,
+            kind,
+            Attribution::Direct,
+            CONFIDENCE_CERTAIN,
+            payload,
+        );
+        event.agent = Some(AgentIdentity::configured(AgentName::ClaudeCode));
+        event.raw_event_ref = Some(format!("raw-{ts}"));
+        event
+    }
+
+    #[test]
+    fn an_orphan_result_with_its_command_counts_as_in_the_main_digest() {
+        let events = vec![
+            hook_event(
+                1,
+                EventKind::ToolResult,
+                json!({"tool_name": "Bash", "tool_use_id": "t1",
+                       "tool_input": {"command": "cargo test --workspace"}}),
+            ),
+            hook_event(
+                2,
+                EventKind::ToolResult,
+                json!({"tool_name": "Bash", "tool_use_id": "t2",
+                       "tool_input": {"command": "gh pr create --fill"}}),
+            ),
+            hook_event(
+                3,
+                EventKind::Stop,
+                json!({"last_assistant_message": "All tests pass."}),
+            ),
+        ];
+        let input = TaskSessionInput {
+            session_id: "s1".to_string(),
+            created_ts: None,
+            events: events.clone(),
+            skipped_lines: 0,
+            context_status: ContextStatus::None,
+        };
+        let zone = ZoneContext::utc();
+        let window = DigestWindow {
+            now_ms: 10,
+            since_ms: None,
+            mode: WindowMode::All,
+            zone: &zone,
+        };
+
+        let row = task_session(&input, &window, false);
+
+        let main: Vec<(&str, &str)> = crate::claim::test_command_runs(&events)
+            .iter()
+            .map(|r| (r.kind, r.status))
+            .collect();
+        let task: Vec<(&str, &str)> = row
+            .test_commands
+            .iter()
+            .map(|c| (c.kind, c.status))
+            .collect();
+        assert_eq!(task, main);
+        assert_eq!(task, [("test", "ok")]);
+        assert_eq!(row.test_activity.ok, 1);
+        assert_eq!(row.gh_pr_create_recorded, 1);
+        assert_eq!(row.claim_tension, None, "an ok test run is not a tension");
+        assert_eq!(
+            row.test_commands[0].evidence_ref,
+            event_ref("s1", Some("raw-1"))
+        );
+    }
+
     #[test]
     fn the_window_excludes_sessions_that_started_earlier() {
         let candidates = [
@@ -832,5 +1001,31 @@ mod tests {
             select_sessions(&candidates, "t", Some(5), &repo::resolve_without_fs).unwrap();
 
         assert_eq!(selection.session_ids, ["b"]);
+        assert_eq!(selection.outside_window.started_before, 1);
+    }
+
+    #[test]
+    fn a_window_drops_unknown_start_sessions_and_never_falls_back_from_a_declared_id() {
+        let mut unknown = candidate("u", 0, Some("/w"), Some("t"));
+        unknown.start_ms = None;
+        let candidates = [
+            unknown,
+            candidate("a", 1, Some("/w/t"), Some("t")),
+            // Undeclared session whose checkout is named `t`, inside the window.
+            candidate("c", 9, Some("/r/.claude/worktrees/t"), None),
+        ];
+
+        let error = select_sessions(&candidates, "t", Some(5), &repo::resolve_without_fs)
+            .unwrap_err()
+            .to_string();
+        let all = select_sessions(&candidates, "t", None, &repo::resolve_without_fs).unwrap();
+
+        assert!(
+            error.contains("1 started earlier, 1 have an unknown start"),
+            "{error}"
+        );
+        assert_eq!(all.basis, SelectionBasis::DeclaredTaskId);
+        assert_eq!(all.session_ids, ["a", "u"]);
+        assert_eq!(all.outside_window, OutsideWindow::default());
     }
 }

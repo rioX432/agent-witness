@@ -202,12 +202,12 @@ impl ZoneContext {
         &self.label
     }
 
-    fn is_utc(&self) -> bool {
+    pub(crate) fn is_utc(&self) -> bool {
         self.label == UTC_LABEL
     }
 
     /// Format an epoch-ms instant as local civil time with its offset.
-    fn format(&self, ms: i64) -> String {
+    pub(crate) fn format(&self, ms: i64) -> String {
         match Timestamp::from_millisecond(ms) {
             Ok(ts) => ts
                 .to_zoned_datetime(self.tz.clone())
@@ -844,10 +844,7 @@ pub fn build_digest_grouped(
     repos: &BTreeMap<String, RepoResolution>,
 ) -> DigestReport {
     let DigestWindow {
-        now_ms,
-        since_ms,
-        mode,
-        zone,
+        now_ms, since_ms, ..
     } = *window;
     let mut tasks: BTreeMap<(ProjectKey, String, String), TaskAcc> = BTreeMap::new();
     let mut projects: BTreeMap<(ProjectKey, String), ProjectAcc> = BTreeMap::new();
@@ -942,24 +939,37 @@ pub fn build_digest_grouped(
     });
     tensions.entries = tension_order.into_iter().map(|(_, t)| t).collect();
 
-    let local = (!zone.is_utc()).then(|| LocalBounds {
-        since: since_ms.map(|ms| zone.format(ms)),
-        now: zone.format(now_ms),
-    });
     DigestReport {
-        window: WindowDescriptor {
-            kind: mode.kind(),
-            since_ms,
-            now_ms,
-            time_zone: zone.label().to_string(),
-            local,
-        },
+        window: window_descriptor(window),
         projects: project_digests,
         repositories,
         agents,
         claim_tensions: tensions,
         totals,
         honesty,
+    }
+}
+
+/// The [`WindowDescriptor`] of a resolved window: kind, both bounds and the
+/// zone, with local bounds when the zone is not UTC. Shared with
+/// `digest --task` so both state the window the same way.
+pub fn window_descriptor(window: &DigestWindow<'_>) -> WindowDescriptor {
+    let DigestWindow {
+        now_ms,
+        since_ms,
+        mode,
+        zone,
+    } = *window;
+    let local = (!zone.is_utc()).then(|| LocalBounds {
+        since: since_ms.map(|ms| zone.format(ms)),
+        now: zone.format(now_ms),
+    });
+    WindowDescriptor {
+        kind: mode.kind(),
+        since_ms,
+        now_ms,
+        time_zone: zone.label().to_string(),
+        local,
     }
 }
 
@@ -1564,7 +1574,7 @@ pub fn to_markdown(report: &DigestReport) -> String {
 }
 
 /// The explicit window sentence, e.g. `UTC today, <since> to <now>`.
-fn window_sentence(window: &WindowDescriptor) -> String {
+pub(crate) fn window_sentence(window: &WindowDescriptor) -> String {
     if let Some(local) = &window.local {
         return local_window_sentence(window, local);
     }
@@ -1978,7 +1988,7 @@ fn render_scope(out: &mut String, window: &WindowDescriptor) {
          marked inferred (as of now) read the filesystem today, and a moved or \
          removed checkout may group differently than it did when recorded.",
     );
-    for line in interventions::SCOPE_LINES {
+    for line in interventions::scope_lines() {
         push_line(out, &format!("- {line}"));
     }
     push_line(

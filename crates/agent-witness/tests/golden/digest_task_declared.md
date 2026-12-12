@@ -2,6 +2,7 @@
 
 _Every recorded session of one task, in time order. Observation only: recorded commands and their recorded status, never a verdict._
 
+- Window: all recorded history, through 2023-11-15 00:13:20Z (UTC)
 - Selection: declared task id `task-iv` (task_context; recorded as stated, not verified)
 - Sessions: 2
 - Test-like commands recorded: 2 (test 2, build 0, lint 0) — 1 ok, 0 completed (exit unknown), 0 failed, 1 interrupted, 0 no-result

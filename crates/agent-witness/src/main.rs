@@ -703,14 +703,19 @@ async fn main() -> Result<()> {
                 digest::window_mode_from_flags(args.today, args.week, args.since.as_deref())?;
             let zone = digest::ZoneContext::from_flags(args.tz.as_deref(), args.local)?;
             let since_ms = digest::window_since_ms_in(mode, now_ms, &zone)?;
+            let window = digest::DigestWindow {
+                now_ms,
+                since_ms,
+                mode,
+                zone: &zone,
+            };
             if let Some(name) = args.task.as_deref() {
                 // Task selection (issue #89): declared task id first, else the
                 // inferred checkout, read from the filesystem now.
                 let report = digest_task::collect(
                     &store,
                     name,
-                    since_ms,
-                    now_ms,
+                    &window,
                     args.with_final_messages,
                     &repo::resolve,
                 )?;
@@ -735,12 +740,6 @@ async fn main() -> Result<()> {
             // Repository/task resolution reads the filesystem now (issue #88);
             // results from it are labelled inferred (as of now) in the output.
             let repos = digest::resolve_repositories(&sessions);
-            let window = digest::DigestWindow {
-                now_ms,
-                since_ms,
-                mode,
-                zone: &zone,
-            };
             let report = digest::build_digest_grouped(&sessions, &window, &repos);
             let rendered = if args.json {
                 digest::to_json(&report)?

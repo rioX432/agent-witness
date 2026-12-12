@@ -2,6 +2,7 @@
 
 _Every recorded session of one task, in time order. Observation only: recorded commands and their recorded status, never a verdict._
 
+- Window: all recorded history, through 2023-11-15 00:13:20Z (UTC)
 - Selection: inferred checkout `/home/user/project-c` (grouping basis: recorded cwd (no repository found now)); no session declares task id `project-c`, and a checkout is not task identity
 - Sessions: 2
 - Test-like commands recorded: 1 (test 0, build 1, lint 0) — 0 ok, 0 completed (exit unknown), 0 failed, 0 interrupted, 1 no-result

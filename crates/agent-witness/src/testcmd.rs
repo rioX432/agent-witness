@@ -231,6 +231,10 @@ impl PublishKind {
 /// `git` global options that take a separate value (`git -C dir push`).
 const GIT_OPTIONS_WITH_VALUE: &[&str] = &["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
 
+/// `gh` options that take a separate value and may precede or sit between the
+/// `pr create` words (`gh -R owner/repo pr create`, `gh pr --repo x create`).
+const GH_OPTIONS_WITH_VALUE: &[&str] = &["-R", "--repo"];
+
 /// Publish commands in a recorded command line, one per matching segment, in
 /// order. Segment-anchored like [`classify_command`], so `echo "git push"`
 /// does not match. Aliases, scripts and other front ends are not recognized.
@@ -247,7 +251,7 @@ pub fn publish_commands(command: &str) -> Vec<PublishKind> {
         let kind = match leading {
             "git" => (git_subcommand(args) == Some("push")).then_some(PublishKind::GitPush),
             "gh" => {
-                let mut words = args.iter().copied().filter(|a| !a.starts_with('-'));
+                let mut words = positional_words(args, GH_OPTIONS_WITH_VALUE);
                 (words.next() == Some("pr") && words.next() == Some("create"))
                     .then_some(PublishKind::GhPrCreate)
             }
@@ -261,15 +265,27 @@ pub fn publish_commands(command: &str) -> Vec<PublishKind> {
 /// The git subcommand after global options, skipping the value of an option
 /// that takes one (`-C dir`, `-c key=value`).
 fn git_subcommand<'a>(args: &[&'a str]) -> Option<&'a str> {
-    let mut iter = args.iter().copied();
-    while let Some(arg) = iter.next() {
-        if GIT_OPTIONS_WITH_VALUE.contains(&arg) {
-            iter.next();
-        } else if !arg.starts_with('-') {
-            return Some(arg);
+    positional_words(args, GIT_OPTIONS_WITH_VALUE).next()
+}
+
+/// The non-option words of `args`, in order, skipping options and the separate
+/// value of an option listed in `with_value` (`-R owner/repo`). An attached
+/// value (`--repo=owner/repo`) is part of its option word.
+fn positional_words<'a, 'b>(
+    args: &'b [&'a str],
+    with_value: &'b [&'b str],
+) -> impl Iterator<Item = &'a str> + 'b {
+    let mut skip_next = false;
+    args.iter().copied().filter(move |arg| {
+        if std::mem::take(&mut skip_next) {
+            return false;
         }
-    }
-    None
+        if with_value.contains(arg) {
+            skip_next = true;
+            return false;
+        }
+        !arg.starts_with('-')
+    })
 }
 
 #[cfg(test)]
@@ -293,6 +309,24 @@ mod tests {
         assert!(publish_commands("echo \"git push\"").is_empty());
         assert!(publish_commands("git status && gh pr view").is_empty());
         assert!(publish_commands("gh pr list --state open").is_empty());
+    }
+
+    #[test]
+    fn gh_repo_option_values_are_not_taken_for_the_pr_create_words() {
+        assert_eq!(
+            publish_commands("gh -R owner/repo pr create --fill"),
+            [PublishKind::GhPrCreate]
+        );
+        assert_eq!(
+            publish_commands("gh pr --repo owner/repo create"),
+            [PublishKind::GhPrCreate]
+        );
+        assert_eq!(
+            publish_commands("gh --repo=owner/repo pr create"),
+            [PublishKind::GhPrCreate]
+        );
+        assert!(publish_commands("gh -R pr list").is_empty());
+        assert!(publish_commands("gh -R owner/repo pr view 1").is_empty());
     }
 
     #[test]

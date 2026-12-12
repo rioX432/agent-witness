@@ -1,6 +1,12 @@
 {
   "schema": "agent-witness.digest-task.v1",
   "task": "task-iv",
+  "window": {
+    "kind": "all",
+    "since_ms": null,
+    "now_ms": 1700007200000,
+    "time_zone": "UTC"
+  },
   "selection": {
     "basis": "declared_task_id",
     "attribution": "declared",
@@ -8,7 +14,11 @@
     "session_ids": [
       "iv-claude-main",
       "iv-claude-retry"
-    ]
+    ],
+    "outside_window": {
+      "started_before": 0,
+      "unknown_start": 0
+    }
   },
   "final_messages_included": false,
   "sessions": [
