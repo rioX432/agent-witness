@@ -12,7 +12,7 @@ use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
 use agent_witness::{
     capture, citations, digest, doctor, emit, export, inventory, ls, paths, pick, prune, summary,
-    top, tui, watch,
+    top, transcript, tui, watch,
 };
 use agent_witness_core::{
     collect_summaries, resolve, AgentIdentity, AgentName, CaptureProfile, Clock, SessionStore,
@@ -329,6 +329,22 @@ struct TranscriptArgs {
     /// recording is hooks-only — the canonical source is unaffected.
     #[arg(long)]
     no_transcript: bool,
+    /// Enable the opt-in Codex rollout adapter (default: off). For Codex
+    /// sessions it reads the hook's `transcript_path` rollout at Stop /
+    /// SessionEnd and records exit codes, token usage, models and interrupts as
+    /// separate `observed` evidence. Built from upstream source and synthetic
+    /// fixtures; not yet validated against a live rollout.
+    #[arg(long, conflicts_with = "no_transcript")]
+    codex_rollout: bool,
+}
+
+impl TranscriptArgs {
+    fn options(&self) -> transcript::AdapterOptions {
+        transcript::AdapterOptions {
+            transcript: !self.no_transcript,
+            codex_rollout: self.codex_rollout,
+        }
+    }
 }
 
 #[tokio::main]
@@ -401,11 +417,11 @@ async fn main() -> Result<()> {
             if let Some(warning) = &resolved.warning {
                 eprintln!("agent-witness: {warning}");
             }
-            emit::run_emit_bytes(
+            emit::run_emit_bytes_with_options(
                 &paths.socket,
                 &paths.sessions_root,
                 bytes,
-                !args.transcript.no_transcript,
+                args.transcript.options(),
                 args.agent
                     .map(|name| AgentIdentity::configured(name.into())),
                 resolved.profile,
@@ -416,11 +432,11 @@ async fn main() -> Result<()> {
             let paths = paths::resolve()?;
             let clock: Arc<dyn Clock + Send + Sync> = Arc::new(SystemClock);
             let app_home = paths.app_home.clone();
-            watch::run_watch_with_profile(
+            watch::run_watch_with_options_and_profile(
                 &paths.socket,
                 &paths.sessions_root,
                 clock,
-                !args.no_transcript,
+                args.options(),
                 move || {
                     let resolved = capture::resolve_from_env(&app_home);
                     if let Some(warning) = &resolved.warning {
@@ -482,7 +498,10 @@ async fn main() -> Result<()> {
                 .ok()
                 .map(|m| m.created_ts)
                 .or_else(|| read.events.first().map(|e| e.ts));
-            let report = report::build_report(&session, &read, started_ms);
+            // Secondary Codex rollout evidence, if the opt-in adapter wrote one.
+            let rollout = store.read_codex_rollout(&session).ok().flatten();
+            let report =
+                report::build_report_with_rollout(&session, &read, started_ms, rollout.as_ref());
             let rendered = if args.json {
                 JsonExporter.export(&report)?
             } else {

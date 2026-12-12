@@ -13,12 +13,15 @@
 //! - [`selector`]: pure resolution of session selectors (shared by show/report).
 //! - [`transcript`]: best-effort, versioned secondary adapter over the session
 //!   transcript file (supplements context hooks do not surface).
+//! - [`codex_rollout`]: best-effort, versioned, opt-in secondary adapter over
+//!   the Codex rollout file (observed exit outcomes, usage, interrupts).
 //!
 //! See CLAUDE.md and `docs/adr/` for the design; ADR-0001 makes hooks the
 //! canonical source and ADR-0002 governs attribution honesty.
 
 pub mod capture;
 pub mod clock;
+pub mod codex_rollout;
 pub mod event;
 pub mod health;
 pub mod hooks;
@@ -31,6 +34,12 @@ pub mod transcript;
 
 pub use capture::{CaptureProfile, CAPTURE_MINIMAL_V1};
 pub use clock::{Clock, FixedClock, SystemClock};
+pub use codex_rollout::{
+    apply_chunk as apply_codex_rollout_chunk, CodexRolloutEvidence, CodexTokens, CommandOutcome,
+    OutcomeStatus, RolloutCursor, RolloutReadSkip, RolloutStats, TurnInterrupt,
+    ADAPTER_NAME as CODEX_ROLLOUT_ADAPTER_NAME, ADAPTER_VERSION as CODEX_ROLLOUT_ADAPTER_VERSION,
+    TOKEN_SEMANTICS as CODEX_ROLLOUT_TOKEN_SEMANTICS,
+};
 pub use event::{
     effective_agent, infer_agent_from_transcript, session_agent, AgentBasis, AgentEvent,
     AgentIdentity, AgentName, Attribution, EventKind, Source, CONFIDENCE_CERTAIN, SCHEMA_VERSION,
@@ -49,8 +58,8 @@ pub use selector::{
     collect_summaries, resolve, summarize, Resolution, SelectorError, SessionSummary,
 };
 pub use store::{
-    FileFingerprint, RawRead, RawRecord, SessionMeta, SessionRead, SessionStore, SessionWriter,
-    SourceFingerprint, StoreError,
+    fnv1a64, FileFingerprint, RawRead, RawRecord, SessionMeta, SessionRead, SessionStore,
+    SessionWriter, SourceFingerprint, StoreError,
 };
 pub use transcript::{
     aggregate_transcript_usage, parse_transcript, ModelUsage, SessionUsage, TranscriptRead,

@@ -1,0 +1,25 @@
+{
+  "scenario": "codex-rollout-text-only",
+  "provenance": "synthetic",
+  "description": "Codex Bash hooks for two commands plus a hand-written older-format rollout.jsonl whose tool outputs are text-only function_call_output items.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://learn.chatgpt.com/docs/hooks",
+  "sanitized_by": "Hand-authored with fixture placeholders; checked by fixtures_lint.rs",
+  "event_count": 6,
+  "event_sequence": [
+    "SessionStart",
+    "PreToolUse(Bash, cargo test --lib)",
+    "PostToolUse(Bash, cargo test --lib)",
+    "PreToolUse(Bash, cargo test --test missing_target)",
+    "PostToolUse(Bash, cargo test --test missing_target)",
+    "Stop"
+  ],
+  "rollout": {
+    "provenance": "synthetic",
+    "format_source": "https://github.com/openai/codex/tree/rust-v0.177.3/codex-rs (commit 58a34cdec07973026e933ce8ee6d436df11d22b9)",
+    "modelled_cli_version": "0.107.0",
+    "line_count": 8,
+    "description": "Legacy-history rollout as an older CLI version wrote it: session_meta without history_mode, turn_context, a user message, function_call / function_call_output pairs whose output is plain text (including the words 'exited with code'), and a cumulative token_count with no token_usage_record."
+  },
+  "notes": "Synthetic, not a real capture. The text outputs mention exit codes on purpose: the adapter must not parse them, so both commands stay 'completed (exit unknown)'. Per-model usage stays no_usage_parsed; the cumulative token_count is kept only as an unattributed thread total."
+}

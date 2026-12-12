@@ -74,6 +74,19 @@ pub struct ModelUsage {
     pub cache_creation_input_tokens: u64,
     /// Sum of `usage.cache_read_input_tokens`.
     pub cache_read_input_tokens: u64,
+    /// OpenAI-semantics `cached_input_tokens` (a subset of `input_tokens`).
+    /// Only Codex rollout usage sets it; absent on Claude transcript usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    /// OpenAI-semantics `cache_write_input_tokens`. Codex rollout usage only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_input_tokens: Option<u64>,
+    /// `reasoning_output_tokens` (a subset of `output_tokens`). Codex only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_output_tokens: Option<u64>,
+    /// `total_tokens` as reported by the source. Codex only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
 }
 
 /// A session's aggregated model + token usage, persisted as the `usage.json`
@@ -105,6 +118,22 @@ pub struct SessionUsage {
     pub duplicate_usage_lines_deduped: usize,
     /// Per-model totals, sorted by model name for deterministic output.
     pub per_model: Vec<ModelUsage>,
+    /// Token-category semantics when they differ from the Claude transcript's
+    /// Anthropic Messages counters (absent = Anthropic, the original meaning).
+    /// Codex rollout usage records `openai_responses`: `input_tokens` includes
+    /// cached input, `output_tokens` includes reasoning output, and the
+    /// Anthropic `cache_*` fields are 0 because they do not apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_semantics: Option<String>,
+    /// Producer CLI version recorded by the source, when it records one
+    /// (Codex `session_meta.cli_version`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_version: Option<String>,
+    /// The thread's cumulative counters as last reported by Codex
+    /// `token_count` events. Not attributed to a model and not part of
+    /// `per_model`; `source_status` describes `per_model` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_total: Option<crate::codex_rollout::CodexTokens>,
 }
 
 /// The four top-level token counters read from a `usage` object.
@@ -198,6 +227,10 @@ pub fn aggregate_transcript_usage(content: &str, session: &str) -> SessionUsage 
                         output_tokens: 0,
                         cache_creation_input_tokens: 0,
                         cache_read_input_tokens: 0,
+                        cached_input_tokens: None,
+                        cache_write_input_tokens: None,
+                        reasoning_output_tokens: None,
+                        total_tokens: None,
                     });
                 entry.messages += 1;
                 entry.input_tokens = entry.input_tokens.saturating_add(counts.input_tokens);
@@ -231,6 +264,9 @@ pub fn aggregate_transcript_usage(content: &str, session: &str) -> SessionUsage 
         assistant_lines_missing_message_id,
         duplicate_usage_lines_deduped,
         per_model: per_model.into_values().collect(),
+        token_semantics: None,
+        cli_version: None,
+        thread_total: None,
     }
 }
 

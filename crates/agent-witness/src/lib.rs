@@ -10,6 +10,7 @@ mod file_refs;
 pub mod capture;
 pub mod citations;
 pub mod claim;
+pub mod codex_rollout;
 pub mod digest;
 pub mod doctor;
 pub mod emit;
