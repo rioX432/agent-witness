@@ -245,26 +245,34 @@ read, so an unreadable config never silently looks like "nothing configured".
 ## Your AI delegation ledger: `digest`
 
 `digest` answers a question the raw record can't at a glance — *what did I delegate
-to my agents today / this week, per project?* It aggregates **every recorded
-session** in a time window, groups them by project (cwd), and prints one
-shareable markdown (or `--json`) ledger.
+to my agents today / this week, per repository?* It aggregates **every recorded
+session** in a time window, groups them by repository and then by task
+(checkout), and prints one shareable markdown (or `--json`) ledger.
 
 ```bash
 agent-witness digest              # all recorded history
 agent-witness digest --today      # sessions started in the current UTC calendar day
 agent-witness digest --week       # last 7 UTC calendar days, including today
+agent-witness digest --today --tz Asia/Tokyo   # calendar day in an IANA time zone
+agent-witness digest --week --local            # calendar days in the system time zone
 agent-witness digest --since 72h  # relative look-back (s/m/h/d/w)
 agent-witness digest --json       # same data, machine-readable
 ```
 
-Each project section reports session count and summed duration, user prompts,
+Each repository section lists its tasks. A task is one checkout: the main
+checkout, a `git worktree`, or a Claude Code worktree under `.claude/worktrees/`.
+Worktrees and subdirectories of a repository are grouped under it, and two
+repositories with the same directory name stay separate (they are keyed by full
+path). Each task reports session count and summed duration, user prompts,
 tool calls, distinct files touched, Bash commands, destructive-class command-flag
 counts by severity, recorded test/build/lint command counts with their observed
 status (`ok` / `failed` / `no-result` — the cross-session roll-up of the
 [claim-vs-reality](#claim-vs-reality-reports-final-message-panel) facts), and
 per-model token totals. The window flags are mutually exclusive; the header
 states the exact bounds (e.g. `UTC today, 2026-07-11 00:00:00Z to 2026-07-11
-14:32:10Z`).
+14:32:10Z`, or with `--tz Asia/Tokyo`, `today in Asia/Tokyo, 2026-07-11 00:00:00
++09:00 to 2026-07-11 23:32:10 +09:00`). `--tz` and `--local` cannot be combined;
+an unknown zone name is an error, not a silent fallback to UTC.
 
 To stay fast on large stores, `digest` keeps a derived `summary.json` per session
 and re-reads a session's `events.jsonl` only when that sidecar is missing, from
@@ -280,9 +288,12 @@ agent layer, never the CLI (see NON-GOALS.md).
 
 **Honest time base and honest gaps.**
 
-- **UTC calendar windows, not local time.** `--today` / `--week` use UTC day
-  boundaries to match the rest of the tool's UTC-only time display, so the same
-  command is deterministic regardless of where you run it.
+- **UTC calendar windows unless you name a zone.** `--today` / `--week` use UTC
+  day boundaries by default, so the same command is deterministic regardless of
+  where you run it. With `--tz <IANA name>` or `--local` the day boundaries are
+  computed in that zone (including across DST changes) and the header and JSON
+  `window.time_zone` / `window.local` state the zone and offset-bearing bounds.
+  `--since` and the default all-history window are not affected by the zone.
 - **Included by session start, whole totals counted.** A session is included when
   its *start* falls inside the window; its entire totals are then counted. Usage
   sidecars are per-session and cannot be sliced to a sub-window, so a long
@@ -296,6 +307,17 @@ agent layer, never the CLI (see NON-GOALS.md).
   cwd; sessions that span several directories are counted in `multi_cwd_sessions`
   (never silently attributed), a session with no observed cwd lands in the
   `unknown project` bucket, and skipped corrupt lines are surfaced.
+- **Repository grouping says how it was decided.** Each task carries its grouping
+  basis. A Claude Code worktree path (`…/.claude/worktrees/<id>`) is read from the
+  recorded cwd alone. Anything else is resolved by reading `.git` on disk *when
+  the digest runs*, and is marked "inferred (as of now)": a checkout that was
+  moved or removed since the session falls back to its recorded cwd. Branches are
+  not used, because hooks do not record them. A task is a checkout, not a unit
+  of work: two pieces of work done in the same checkout share one task (when
+  two agents ran in one checkout, each agent's sessions are listed, and counted,
+  as a separate task). Worktrees of a bare repository group under it too (via
+  git's `commondir`). The
+  JSON keeps the old per-cwd `projects` list next to the new `repositories` list.
 
 ## Install
 

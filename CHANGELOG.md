@@ -14,10 +14,14 @@ Re-run `agent-witness init` after upgrading so Claude Code registers the subagen
 
 - `docs/claims.md`: each documented claim with its evidence level (structural, tested, heuristic or limit), its boundary, and a data inventory of what the store holds and until when. Linked from README and SECURITY.md; a test checks that every cited file and test exists (#80)
 
+- `digest --tz <IANA name>` and `digest --local` compute `--today` / `--week` on calendar days in that time zone instead of UTC, including across DST changes (jiff). The header states the zone and offset-bearing bounds, and the JSON window gains `time_zone` and, for a non-UTC zone, `local` bounds. UTC remains the default; an unknown zone is an error (#88)
+- `digest` groups sessions by repository and then by task (checkout). Git worktrees, Claude Code worktrees and subdirectories group under their repository; repositories with the same directory name stay separate. Each task states its grouping basis, and a basis read from `.git` on disk at digest time is marked "inferred (as of now)". The JSON adds `repositories`, `totals.repositories` and `totals.tasks`; the existing per-cwd `projects` list is unchanged (#88)
+
 ### Fixed
 - Codex `SubagentStart` / `SubagentStop`, which `init --codex` already registered, were recorded as `error` events (unmapped hook). They now map to the new event kinds (#90)
 
 ### Changed
+- `digest` markdown is laid out by repository and task instead of by project (cwd), and its totals line reports repositories and tasks (#88)
 - `digest` reads a per-session `summary.json` sidecar instead of re-reading every `events.jsonl`. The sidecar is written after `Stop` / `SessionEnd`, and by `digest` itself for any session it had to read in full, so older stores are rebuilt on the first run. It is used only when its version and the fingerprint of `events.jsonl` and `raw.jsonl` (length, mtime, hash of the last 4 KiB) match the files on disk; otherwise the session is read in full, so the digest output is unchanged. An unreadable sidecar is reported on stderr. On a synthetic 1,000-session, 1.4 GB store (4 vCPU Xeon 2.3 GHz, warm page cache), `digest --json` went from about 2.5 s to about 37 ms once sidecars existed; the first run took about 2.1 s. Reproduce with `cargo run --release -p agent-witness --example digest_bench`. Refreshing the sidecar adds a full read of the session to each `Stop` hook (+2.7 ms p50 on a 0.7 MB session in the same setup) (#87)
 
 ## [0.0.8] - 2026-10-09

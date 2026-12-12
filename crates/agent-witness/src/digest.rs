@@ -27,8 +27,17 @@
 //! [`build_digest`] is a PURE function of already-read per-session inputs plus an
 //! injected `now_ms`/`since_ms`, so window boundaries and aggregation are
 //! deterministic and golden-testable. Window boundaries are UTC calendar days
-//! (matching the repo's UTC-only time display), computed by [`window_since_ms`].
-//! The store I/O ([`collect_session_inputs`]) is a thin, separately testable seam.
+//! (matching the repo's UTC-only time display), computed by [`window_since_ms`],
+//! unless a time zone is injected with `--tz` / `--local` ([`ZoneContext`],
+//! [`window_since_ms_in`], issue #88); the zone and both bounds are then stated
+//! in the header. The store I/O ([`collect_session_inputs`]) is a thin,
+//! separately testable seam.
+//!
+//! - **Repository → task grouping (issue #88).** Sessions are also grouped by
+//!   the repository owning their first cwd and the checkout (task) inside it,
+//!   by the rules in [`crate::repo`]. The rule used is shown per task, and a
+//!   result read from the filesystem at digest time is labelled *inferred (as of
+//!   now)*. The flat first-cwd `projects` list is kept in the JSON unchanged.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,8 +53,11 @@ use crate::claim::test_command_runs;
 use crate::flags::{flags_for_command, FlagSeverity};
 use crate::inventory::parse_relative_ms;
 use crate::project::project_label;
+use crate::repo::{self, RepoBasis, RepoResolution};
 use crate::report::{agent_label, is_configured_claude};
 use crate::timefmt::{format_duration_ms, format_utc};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
 
 /// Milliseconds per second.
 const MS_PER_SEC: i64 = 1_000;
@@ -55,6 +67,12 @@ const SECS_PER_DAY: i64 = 86_400;
 /// Days to look back for `--week`: the last 7 UTC calendar days *including today*
 /// means the lower bound is midnight of the day 6 days before today.
 const WEEK_LOOKBACK_DAYS: i64 = 6;
+/// Zone label of the default window time base.
+const UTC_LABEL: &str = "UTC";
+/// Label for a system time zone that has no IANA name.
+const UNNAMED_LOCAL_ZONE_LABEL: &str = "local (no IANA name)";
+/// Local bound format: civil date and time plus the UTC offset in effect.
+const LOCAL_TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %:z";
 
 /// Display name and group key for sessions with no observed cwd. Kept distinct
 /// from any real path via a dedicated [`ProjectKey::Unknown`] map key, so a real
@@ -114,6 +132,78 @@ impl WindowMode {
             WindowMode::Week => WindowKind::Week,
             WindowMode::Since { .. } => WindowKind::Since,
             WindowMode::All => WindowKind::All,
+        }
+    }
+}
+
+/// The time zone calendar windows are computed in (issue #88). Resolved once at
+/// the CLI edge and injected, so the aggregation stays deterministic.
+#[derive(Debug, Clone)]
+pub struct ZoneContext {
+    tz: TimeZone,
+    label: String,
+}
+
+impl ZoneContext {
+    /// UTC, the default time base.
+    pub fn utc() -> Self {
+        Self {
+            tz: TimeZone::UTC,
+            label: UTC_LABEL.to_string(),
+        }
+    }
+
+    /// A named IANA zone (`Asia/Tokyo`). Errors for an unknown name.
+    pub fn named(name: &str) -> Result<Self> {
+        let tz = TimeZone::get(name).map_err(|e| {
+            anyhow!(
+                "unknown time zone `{name}` (expected an IANA name; is the system time \
+                     zone database installed?): {e}"
+            )
+        })?;
+        let label = tz.iana_name().unwrap_or(name).to_string();
+        Ok(Self { tz, label })
+    }
+
+    /// This machine's zone. Errors when it cannot be determined, rather than
+    /// silently using UTC under a local-time label.
+    pub fn system() -> Result<Self> {
+        let tz = TimeZone::try_system()
+            .map_err(|e| anyhow!("could not determine the local time zone: {e}"))?;
+        let label = tz
+            .iana_name()
+            .map(str::to_string)
+            .unwrap_or_else(|| UNNAMED_LOCAL_ZONE_LABEL.to_string());
+        Ok(Self { tz, label })
+    }
+
+    /// Build from the mutually exclusive `--tz` / `--local` flags (UTC if neither).
+    pub fn from_flags(tz: Option<&str>, local: bool) -> Result<Self> {
+        match (tz, local) {
+            (Some(_), true) => Err(anyhow!("--tz and --local are mutually exclusive")),
+            (Some(name), false) => Self::named(name),
+            (None, true) => Self::system(),
+            (None, false) => Ok(Self::utc()),
+        }
+    }
+
+    /// The zone's display label (IANA name, or `UTC`).
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    fn is_utc(&self) -> bool {
+        self.label == UTC_LABEL
+    }
+
+    /// Format an epoch-ms instant as local civil time with its offset.
+    fn format(&self, ms: i64) -> String {
+        match Timestamp::from_millisecond(ms) {
+            Ok(ts) => ts
+                .to_zoned_datetime(self.tz.clone())
+                .strftime(LOCAL_TIME_FORMAT)
+                .to_string(),
+            Err(_) => format_utc(ms),
         }
     }
 }
@@ -295,11 +385,42 @@ pub struct ProjectDigest {
     pub multi_cwd_sessions: usize,
 }
 
+/// One task (checkout) inside a repository, per agent (issue #88).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TaskDigest {
+    /// Which rule resolved the repository and task.
+    pub basis: RepoBasis,
+    /// Whether the resolution was read from the filesystem at digest time.
+    pub inferred_as_of_now: bool,
+    /// The task's ledger. `name`/`path` are the checkout's.
+    #[serde(flatten)]
+    pub ledger: ProjectDigest,
+}
+
+/// One repository and the tasks inside it (issue #88).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepositoryDigest {
+    /// Display name (last path component).
+    pub name: String,
+    /// Repository path (the group key), or `"unknown project"`.
+    pub path: String,
+    /// Whether this is the no-cwd bucket.
+    pub is_unknown: bool,
+    /// Sessions attributed to this repository, across all tasks and agents.
+    pub sessions: usize,
+    /// Tasks, most-active first.
+    pub tasks: Vec<TaskDigest>,
+}
+
 /// Window-level totals across all included sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OverallTotals {
-    /// Number of project groups (including the unknown bucket if present).
+    /// Number of first-cwd project groups (including the unknown bucket).
     pub projects: usize,
+    /// Number of repository groups (including the unknown bucket).
+    pub repositories: usize,
+    /// Number of task groups (checkout × agent) across all repositories.
+    pub tasks: usize,
     /// Included sessions.
     pub sessions: usize,
     /// Summed session duration, milliseconds.
@@ -336,7 +457,7 @@ pub struct HonestySurfaces {
 }
 
 /// The concrete window this digest covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WindowDescriptor {
     /// Which selector produced the window.
     pub kind: WindowKind,
@@ -344,6 +465,21 @@ pub struct WindowDescriptor {
     pub since_ms: Option<i64>,
     /// Upper bound (the injected `now_ms`), Unix epoch ms.
     pub now_ms: i64,
+    /// Time zone calendar windows were computed in (`UTC` unless `--tz` /
+    /// `--local` was given).
+    pub time_zone: String,
+    /// Both bounds as local civil time with offset; absent for UTC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local: Option<LocalBounds>,
+}
+
+/// Window bounds rendered in the digest's time zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalBounds {
+    /// Lower bound, or `None` for all history.
+    pub since: Option<String>,
+    /// Upper bound.
+    pub now: String,
 }
 
 /// The computed cross-session delegation ledger. Serializes directly as `--json`.
@@ -351,8 +487,11 @@ pub struct WindowDescriptor {
 pub struct DigestReport {
     /// The window covered.
     pub window: WindowDescriptor,
-    /// Per-project sections, most-active first, unknown bucket last.
+    /// Per-project sections (first cwd × agent), most-active first, unknown
+    /// bucket last. Kept for compatibility; see `repositories`.
     pub projects: Vec<ProjectDigest>,
+    /// Repository → task grouping (issue #88), most-active first, unknown last.
+    pub repositories: Vec<RepositoryDigest>,
     /// Window-level totals.
     pub totals: OverallTotals,
     /// Honesty surfaces.
@@ -406,6 +545,52 @@ fn utc_day_start_ms(now_ms: i64, days_back: i64) -> i64 {
     (day_index - days_back)
         .saturating_mul(SECS_PER_DAY)
         .saturating_mul(MS_PER_SEC)
+}
+
+/// [`window_since_ms`] in an injected time zone (issue #88).
+///
+/// `--today` / `--week` start at the zone's start of day (calendar days, so a
+/// daylight-saving change inside the week shifts the UTC bound by the offset
+/// difference, not by a fixed 24 h per day). `--since` is a plain span and
+/// does not depend on the zone. UTC gives exactly [`window_since_ms`].
+pub fn window_since_ms_in(
+    mode: WindowMode,
+    now_ms: i64,
+    zone: &ZoneContext,
+) -> Result<Option<i64>> {
+    let days_back = match mode {
+        WindowMode::Today => 0,
+        WindowMode::Week => WEEK_LOOKBACK_DAYS,
+        WindowMode::Since { .. } | WindowMode::All => return Ok(window_since_ms(mode, now_ms)),
+    };
+    if zone.is_utc() {
+        return Ok(window_since_ms(mode, now_ms));
+    }
+    let now = Timestamp::from_millisecond(now_ms)?.to_zoned_datetime(zone.tz.clone());
+    let start = now.checked_sub(days_back.days())?.start_of_day()?;
+    Ok(Some(start.timestamp().as_millisecond()))
+}
+
+/// Resolve the repository and task of every distinct first cwd (issue #88).
+///
+/// The filesystem I/O seam for [`build_digest_grouped`]: reads the current
+/// filesystem, so results are labelled *inferred (as of now)* where they came
+/// from it. Resolution never fails; an unresolvable cwd groups by itself.
+pub fn resolve_repositories(sessions: &[DigestSession]) -> BTreeMap<String, RepoResolution> {
+    let mut map = BTreeMap::new();
+    for session in sessions {
+        let m = &session.metrics;
+        if !m.is_unknown && !map.contains_key(&m.project_key) {
+            map.insert(m.project_key.clone(), repo::resolve(&m.project_key));
+        }
+    }
+    map
+}
+
+/// Pure fallback for a cwd absent from the resolution map: the recorded-path
+/// rule only, else the cwd itself. Touches no filesystem.
+fn resolve_without_fs(cwd: &str) -> RepoResolution {
+    repo::resolve_from_path(cwd).unwrap_or_else(|| RepoResolution::recorded_cwd(cwd))
 }
 
 /// Read every session's inputs from the store (I/O boundary only).
@@ -485,6 +670,43 @@ pub fn build_digest_from_sessions(
     since_ms: Option<i64>,
     mode: WindowMode,
 ) -> DigestReport {
+    let window = DigestWindow {
+        now_ms,
+        since_ms,
+        mode,
+        zone: &ZoneContext::utc(),
+    };
+    build_digest_grouped(inputs, &window, &BTreeMap::new())
+}
+
+/// The window parameters for [`build_digest_grouped`], resolved at the edge.
+#[derive(Debug, Clone, Copy)]
+pub struct DigestWindow<'a> {
+    /// Upper bound (injected clock), epoch ms.
+    pub now_ms: i64,
+    /// Lower bound from [`window_since_ms_in`], or `None` for all history.
+    pub since_ms: Option<i64>,
+    /// Which selector produced the window.
+    pub mode: WindowMode,
+    /// The time zone the window was computed in.
+    pub zone: &'a ZoneContext,
+}
+
+/// [`build_digest_from_sessions`] with an injected time zone and repository
+/// resolutions (issue #88). Pure: `repos` comes from [`resolve_repositories`]
+/// (or a test), and a cwd missing from it uses the path-only rule.
+pub fn build_digest_grouped(
+    inputs: &[DigestSession],
+    window: &DigestWindow<'_>,
+    repos: &BTreeMap<String, RepoResolution>,
+) -> DigestReport {
+    let DigestWindow {
+        now_ms,
+        since_ms,
+        mode,
+        zone,
+    } = *window;
+    let mut tasks: BTreeMap<(ProjectKey, String, String), TaskAcc> = BTreeMap::new();
     let mut projects: BTreeMap<(ProjectKey, String), ProjectAcc> = BTreeMap::new();
     let mut global_files: BTreeSet<String> = BTreeSet::new();
     let mut global_models: BTreeMap<String, ModelTokenTotals> = BTreeMap::new();
@@ -524,6 +746,22 @@ pub fn build_digest_from_sessions(
         } else {
             ProjectKey::Path(metrics.project_key.clone())
         };
+        let resolution = (!metrics.is_unknown).then(|| {
+            repos
+                .get(&metrics.project_key)
+                .cloned()
+                .unwrap_or_else(|| resolve_without_fs(&metrics.project_key))
+        });
+        let (repo_key, task_path) = match &resolution {
+            Some(r) => (ProjectKey::Path(r.repo_path.clone()), r.task_path.clone()),
+            None => (ProjectKey::Unknown, UNKNOWN_PROJECT.to_string()),
+        };
+        tasks
+            .entry((repo_key, task_path.clone(), agent_label(&metrics.agent)))
+            .or_insert_with(|| TaskAcc::new(resolution.as_ref(), &task_path, metrics.agent))
+            .acc
+            .add(&metrics);
+
         projects
             .entry((key, agent_label(&metrics.agent)))
             .or_insert_with(|| {
@@ -535,19 +773,105 @@ pub fn build_digest_from_sessions(
     let mut project_digests: Vec<ProjectDigest> =
         projects.into_values().map(ProjectAcc::finalize).collect();
     sort_projects(&mut project_digests);
+    let repositories = group_repositories(tasks);
 
-    let totals = overall_totals(&project_digests, &global_files, global_models);
+    let mut totals = overall_totals(&project_digests, &global_files, global_models);
+    totals.repositories = repositories.len();
+    totals.tasks = repositories.iter().map(|r| r.tasks.len()).sum();
 
+    let local = (!zone.is_utc()).then(|| LocalBounds {
+        since: since_ms.map(|ms| zone.format(ms)),
+        now: zone.format(now_ms),
+    });
     DigestReport {
         window: WindowDescriptor {
             kind: mode.kind(),
             since_ms,
             now_ms,
+            time_zone: zone.label().to_string(),
+            local,
         },
         projects: project_digests,
+        repositories,
         totals,
         honesty,
     }
+}
+
+/// One task's running accumulation plus how its repository was resolved.
+struct TaskAcc {
+    repo_path: String,
+    basis: RepoBasis,
+    inferred_as_of_now: bool,
+    acc: ProjectAcc,
+}
+
+impl TaskAcc {
+    fn new(
+        resolution: Option<&RepoResolution>,
+        task_path: &str,
+        agent: Option<AgentIdentity>,
+    ) -> Self {
+        match resolution {
+            Some(r) => Self {
+                repo_path: r.repo_path.clone(),
+                basis: r.basis,
+                inferred_as_of_now: r.inferred_as_of_now,
+                acc: ProjectAcc::new(&repo::display_name(task_path), task_path, agent),
+            },
+            None => Self {
+                repo_path: UNKNOWN_PROJECT.to_string(),
+                basis: RepoBasis::RecordedCwd,
+                inferred_as_of_now: false,
+                acc: ProjectAcc::new(UNKNOWN_PROJECT, UNKNOWN_PROJECT, agent),
+            },
+        }
+    }
+}
+
+/// Fold task accumulations into sorted repository groups.
+fn group_repositories(
+    tasks: BTreeMap<(ProjectKey, String, String), TaskAcc>,
+) -> Vec<RepositoryDigest> {
+    let mut repos: BTreeMap<ProjectKey, RepositoryDigest> = BTreeMap::new();
+    for ((repo_key, _, _), task) in tasks {
+        let is_unknown = repo_key == ProjectKey::Unknown;
+        let repo = repos.entry(repo_key).or_insert_with(|| RepositoryDigest {
+            name: if is_unknown {
+                UNKNOWN_PROJECT.to_string()
+            } else {
+                repo::display_name(&task.repo_path)
+            },
+            path: task.repo_path.clone(),
+            is_unknown,
+            sessions: 0,
+            tasks: Vec::new(),
+        });
+        let ledger = task.acc.finalize();
+        repo.sessions += ledger.sessions;
+        repo.tasks.push(TaskDigest {
+            basis: task.basis,
+            inferred_as_of_now: task.inferred_as_of_now,
+            ledger,
+        });
+    }
+    let mut out: Vec<RepositoryDigest> = repos.into_values().collect();
+    for repo in &mut out {
+        repo.tasks.sort_by(|a, b| {
+            b.ledger
+                .sessions
+                .cmp(&a.ledger.sessions)
+                .then_with(|| a.ledger.path.cmp(&b.ledger.path))
+                .then_with(|| agent_label(&a.ledger.agent).cmp(&agent_label(&b.ledger.agent)))
+        });
+    }
+    out.sort_by(|a, b| {
+        a.is_unknown
+            .cmp(&b.is_unknown)
+            .then_with(|| b.sessions.cmp(&a.sessions))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    out
 }
 
 // --- pure aggregation --------------------------------------------------------
@@ -858,6 +1182,8 @@ fn overall_totals(
         .collect();
     let mut totals = OverallTotals {
         projects: projects.len(),
+        repositories: 0,
+        tasks: 0,
         sessions: 0,
         duration_ms: 0,
         prompts: 0,
@@ -920,8 +1246,8 @@ pub fn to_markdown(report: &DigestReport) -> String {
     push_line(
         &mut out,
         "_A factual, cross-session ledger of what your agents did, grouped by \
-         project. Observation only: every number derives from recorded hook \
-         events._",
+         repository and task. Observation only: every number derives from \
+         recorded hook events._",
     );
     push_line(&mut out, "");
     push_line(
@@ -931,14 +1257,17 @@ pub fn to_markdown(report: &DigestReport) -> String {
     push_line(&mut out, "");
 
     render_totals(&mut out, &report.totals);
-    render_projects(&mut out, &report.projects);
+    render_repositories(&mut out, &report.repositories);
     render_honesty(&mut out, &report.honesty);
-    render_scope(&mut out);
+    render_scope(&mut out, &report.window);
     out
 }
 
 /// The explicit window sentence, e.g. `UTC today, <since> to <now>`.
 fn window_sentence(window: &WindowDescriptor) -> String {
+    if let Some(local) = &window.local {
+        return local_window_sentence(window, local);
+    }
     let now = format_utc(window.now_ms);
     match (window.kind, window.since_ms) {
         (WindowKind::Today, Some(since)) => {
@@ -956,10 +1285,32 @@ fn window_sentence(window: &WindowDescriptor) -> String {
     }
 }
 
+/// The window sentence in a non-UTC zone: the zone name and both local bounds
+/// with their offsets, so the reader never has to convert (issue #88).
+fn local_window_sentence(window: &WindowDescriptor, local: &LocalBounds) -> String {
+    let zone = &window.time_zone;
+    let now = &local.now;
+    match (window.kind, &local.since) {
+        (WindowKind::Today, Some(since)) => format!("today in {zone}, {since} to {now}"),
+        (WindowKind::Week, Some(since)) => {
+            format!("last 7 calendar days in {zone}, {since} to {now}")
+        }
+        (WindowKind::Since, Some(since)) => format!("since {since} to {now} ({zone})"),
+        (_, None) => format!("all recorded history, through {now} ({zone})"),
+        (WindowKind::All, Some(since)) => format!("{since} to {now} ({zone})"),
+    }
+}
+
 fn render_totals(out: &mut String, totals: &OverallTotals) {
     push_line(out, "## Overall totals");
     push_line(out, "");
-    push_line(out, &format!("- Projects: {}", totals.projects));
+    push_line(
+        out,
+        &format!(
+            "- Repositories: {} ({} task(s))",
+            totals.repositories, totals.tasks
+        ),
+    );
     push_line(out, &format!("- Sessions: {}", totals.sessions));
     push_line(
         out,
@@ -988,67 +1339,100 @@ fn render_totals(out: &mut String, totals: &OverallTotals) {
     push_line(out, "");
 }
 
-fn render_projects(out: &mut String, projects: &[ProjectDigest]) {
-    push_line(out, "## Projects");
+fn render_repositories(out: &mut String, repositories: &[RepositoryDigest]) {
+    push_line(out, "## Repositories");
     push_line(out, "");
-    if projects.is_empty() {
+    if repositories.is_empty() {
         push_line(out, "_No sessions in this window._");
         push_line(out, "");
         return;
     }
-    for project in projects {
-        push_line(out, &format!("### {} (`{}`)", project.name, project.path));
-        push_line(out, "");
-        if !is_configured_claude(&project.agent) {
-            push_line(out, &format!("- Agent: {}", agent_label(&project.agent)));
-        }
-        push_line(out, &format!("- Sessions: {}", project.sessions));
+    for repository in repositories {
         push_line(
             out,
             &format!(
-                "- Duration (summed wall-span): {}",
-                format_duration_ms(project.duration_ms)
-            ),
-        );
-        push_line(
-            out,
-            &format!("- Prompts (user, hook-sourced): {}", project.prompts),
-        );
-        push_line(out, &format!("- Tool calls: {}", project.tool_calls));
-        push_line(out, &format!("- Commands (Bash): {}", project.commands));
-        push_line(
-            out,
-            &format!("- Files touched (distinct): {}", project.files_touched),
-        );
-        push_line(out, &format!("- {}", flag_line(&project.flags)));
-        push_line(
-            out,
-            &format!("- {}", test_activity_line(&project.test_activity)),
-        );
-        if !project.models_used.is_empty() {
-            push_line(
-                out,
-                &format!("- Models used: {}", project.models_used.join(", ")),
-            );
-        }
-        push_line(out, "- Token totals from available usage sidecars:");
-        render_model_totals(out, &project.per_model);
-        push_line(
-            out,
-            &format!(
-                "- Usage unavailable: {} session(s)",
-                project.sessions_usage_unavailable
-            ),
-        );
-        push_line(
-            out,
-            &format!(
-                "- Multi-cwd sessions: {} (attributed to their first observed cwd)",
-                project.multi_cwd_sessions
+                "### {} (`{}`) — {} session(s)",
+                repository.name, repository.path, repository.sessions
             ),
         );
         push_line(out, "");
+        for task in &repository.tasks {
+            render_task(out, task);
+        }
     }
+}
+
+/// The grouping basis of one task, worded as observed vs inferred-now.
+fn basis_line(task: &TaskDigest) -> String {
+    if task.ledger.is_unknown {
+        return "Grouping basis: no cwd observed".to_string();
+    }
+    let suffix = if task.inferred_as_of_now {
+        " — inferred (as of now)"
+    } else {
+        ""
+    };
+    format!("Grouping basis: {}{suffix}", task.basis.describe())
+}
+
+fn render_task(out: &mut String, task: &TaskDigest) {
+    let project = &task.ledger;
+    push_line(out, &format!("#### {} (`{}`)", project.name, project.path));
+    push_line(out, "");
+    push_line(out, &format!("- {}", basis_line(task)));
+    render_ledger(out, project);
+}
+
+fn render_ledger(out: &mut String, project: &ProjectDigest) {
+    if !is_configured_claude(&project.agent) {
+        push_line(out, &format!("- Agent: {}", agent_label(&project.agent)));
+    }
+    push_line(out, &format!("- Sessions: {}", project.sessions));
+    push_line(
+        out,
+        &format!(
+            "- Duration (summed wall-span): {}",
+            format_duration_ms(project.duration_ms)
+        ),
+    );
+    push_line(
+        out,
+        &format!("- Prompts (user, hook-sourced): {}", project.prompts),
+    );
+    push_line(out, &format!("- Tool calls: {}", project.tool_calls));
+    push_line(out, &format!("- Commands (Bash): {}", project.commands));
+    push_line(
+        out,
+        &format!("- Files touched (distinct): {}", project.files_touched),
+    );
+    push_line(out, &format!("- {}", flag_line(&project.flags)));
+    push_line(
+        out,
+        &format!("- {}", test_activity_line(&project.test_activity)),
+    );
+    if !project.models_used.is_empty() {
+        push_line(
+            out,
+            &format!("- Models used: {}", project.models_used.join(", ")),
+        );
+    }
+    push_line(out, "- Token totals from available usage sidecars:");
+    render_model_totals(out, &project.per_model);
+    push_line(
+        out,
+        &format!(
+            "- Usage unavailable: {} session(s)",
+            project.sessions_usage_unavailable
+        ),
+    );
+    push_line(
+        out,
+        &format!(
+            "- Multi-cwd sessions: {} (attributed to their first observed cwd)",
+            project.multi_cwd_sessions
+        ),
+    );
+    push_line(out, "");
 }
 
 /// A single factual flag line — matcher severity counts, never a verdict.
@@ -1147,7 +1531,7 @@ fn render_honesty(out: &mut String, honesty: &HonestySurfaces) {
     push_line(out, "");
 }
 
-fn render_scope(out: &mut String) {
+fn render_scope(out: &mut String, window: &WindowDescriptor) {
     push_line(out, "## Scope");
     push_line(out, "");
     push_line(
@@ -1180,7 +1564,27 @@ fn render_scope(out: &mut String) {
          so the summed figure is span coverage, NOT additive time worked (it can \
          exceed real elapsed time).",
     );
-    push_line(out, "- All times are UTC.");
+    push_line(
+        out,
+        "- Repositories and tasks follow documented rules (Claude Code worktree \
+         path, git worktree `.git` file, `.git` directory, else the recorded \
+         cwd). A task is the checkout a session ran in, not an identity of the \
+         work; branches are not used because hooks do not record them. Rules \
+         marked inferred (as of now) read the filesystem today, and a moved or \
+         removed checkout may group differently than it did when recorded.",
+    );
+    if window.local.is_some() {
+        push_line(
+            out,
+            &format!(
+                "- Window bounds are in {}; sessions are still included by their \
+                 start instant.",
+                window.time_zone
+            ),
+        );
+    } else {
+        push_line(out, "- All times are UTC.");
+    }
 }
 
 /// Append one line and a trailing newline.
@@ -1285,6 +1689,261 @@ mod tests {
     }
 
     // --- window boundaries ------------------------------------------------
+
+    // --- time zones (issue #88) --------------------------------------------
+
+    /// 2026-12-12T01:00:00Z = 2026-12-12 10:00 in Asia/Tokyo (+09:00).
+    const TOKYO_NOW: i64 = 1_797_037_200_000;
+    /// 2026-12-11T15:00:00Z = local midnight of 2026-12-12 in Asia/Tokyo.
+    const TOKYO_MIDNIGHT: i64 = 1_797_001_200_000;
+
+    fn sessions_of(inputs: &[SessionInput]) -> Vec<DigestSession> {
+        inputs.iter().map(DigestSession::from_input).collect()
+    }
+
+    fn zoned_digest(
+        inputs: &[SessionInput],
+        now: i64,
+        mode: WindowMode,
+        zone: &ZoneContext,
+    ) -> DigestReport {
+        let since_ms = window_since_ms_in(mode, now, zone).unwrap();
+        let window = DigestWindow {
+            now_ms: now,
+            since_ms,
+            mode,
+            zone,
+        };
+        build_digest_grouped(&sessions_of(inputs), &window, &BTreeMap::new())
+    }
+
+    #[test]
+    fn local_today_window_straddling_local_midnight_differs_from_utc() {
+        let tokyo = ZoneContext::named("Asia/Tokyo").unwrap();
+        // 23:30 local on the 11th, and 01:00 local on the 12th (still the 11th in UTC).
+        let before = input(
+            "before",
+            TOKYO_MIDNIGHT - 30 * 60_000,
+            vec![hook_prompt(0, "/w/a")],
+        );
+        let after = input(
+            "after",
+            TOKYO_MIDNIGHT + 60 * 60_000,
+            vec![hook_prompt(0, "/w/a")],
+        );
+        let inputs = [before, after];
+
+        assert_eq!(
+            window_since_ms_in(WindowMode::Today, TOKYO_NOW, &tokyo).unwrap(),
+            Some(TOKYO_MIDNIGHT)
+        );
+        let local = zoned_digest(&inputs, TOKYO_NOW, WindowMode::Today, &tokyo);
+        let utc = zoned_digest(&inputs, TOKYO_NOW, WindowMode::Today, &ZoneContext::utc());
+
+        assert_eq!(local.totals.sessions, 1);
+        assert_eq!(utc.totals.sessions, 0);
+        assert_eq!(local.window.time_zone, "Asia/Tokyo");
+        assert_eq!(utc.window.time_zone, "UTC");
+        assert_eq!(utc.window.local, None);
+    }
+
+    #[test]
+    fn local_week_spans_calendar_days_across_a_dst_change() {
+        let new_york = ZoneContext::named("America/New_York").unwrap();
+        // 2026-03-10T16:00:00Z = 12:00 EDT; DST began 2026-03-08. The week starts
+        // at 00:00 EST (-05:00) on 2026-03-04 = 05:00Z, not 6 x 24 h before
+        // today's local midnight (which would be 04:00Z).
+        let now = 1_773_158_400_000;
+        let expected = 1_772_600_400_000;
+
+        assert_eq!(
+            window_since_ms_in(WindowMode::Week, now, &new_york).unwrap(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn utc_zone_matches_the_utc_window_and_since_ignores_the_zone() {
+        let tokyo = ZoneContext::named("Asia/Tokyo").unwrap();
+        for mode in [WindowMode::Today, WindowMode::Week, WindowMode::All] {
+            assert_eq!(
+                window_since_ms_in(mode, NOW, &ZoneContext::utc()).unwrap(),
+                window_since_ms(mode, NOW)
+            );
+        }
+        let since = WindowMode::Since { span_ms: DAY_MS };
+        assert_eq!(
+            window_since_ms_in(since, NOW, &tokyo).unwrap(),
+            Some(NOW - DAY_MS)
+        );
+    }
+
+    #[test]
+    fn zone_flags_are_exclusive_and_unknown_names_error() {
+        assert!(ZoneContext::from_flags(Some("Asia/Tokyo"), true).is_err());
+        assert!(ZoneContext::from_flags(Some("Mars/Olympus_Mons"), false).is_err());
+        assert_eq!(ZoneContext::from_flags(None, false).unwrap().label(), "UTC");
+        assert_eq!(
+            ZoneContext::from_flags(Some("Asia/Tokyo"), false)
+                .unwrap()
+                .label(),
+            "Asia/Tokyo"
+        );
+    }
+
+    #[test]
+    fn local_window_states_the_zone_and_offset_bounds_in_markdown_and_json() {
+        let tokyo = ZoneContext::named("Asia/Tokyo").unwrap();
+        let session = input("s", TOKYO_NOW, vec![hook_prompt(TOKYO_NOW, "/w/a")]);
+        let report = zoned_digest(&[session], TOKYO_NOW, WindowMode::Today, &tokyo);
+
+        let md = to_markdown(&report);
+        assert!(md.contains(
+            "Digest window: today in Asia/Tokyo, 2026-12-12 00:00:00 +09:00 to \
+             2026-12-12 10:00:00 +09:00"
+        ));
+        assert!(md.contains("Window bounds are in Asia/Tokyo"));
+        assert!(!md.contains("All times are UTC."));
+        let json: Value = serde_json::from_str(&to_json(&report).unwrap()).unwrap();
+        assert_eq!(json["window"]["time_zone"], json!("Asia/Tokyo"));
+        assert_eq!(json["window"]["since_ms"], json!(TOKYO_MIDNIGHT));
+        assert_eq!(
+            json["window"]["local"]["since"],
+            json!("2026-12-12 00:00:00 +09:00")
+        );
+    }
+
+    // --- repository / task grouping (issue #88) ----------------------------
+
+    fn resolution(repo: &str, task: &str, basis: RepoBasis, inferred: bool) -> RepoResolution {
+        RepoResolution {
+            repo_path: repo.to_string(),
+            task_path: task.to_string(),
+            basis,
+            inferred_as_of_now: inferred,
+        }
+    }
+
+    fn grouped(inputs: &[SessionInput], repos: &BTreeMap<String, RepoResolution>) -> DigestReport {
+        let window = DigestWindow {
+            now_ms: NOW,
+            since_ms: None,
+            mode: WindowMode::All,
+            zone: &ZoneContext::utc(),
+        };
+        build_digest_grouped(&sessions_of(inputs), &window, repos)
+    }
+
+    #[test]
+    fn worktrees_and_subdirectories_group_under_their_repository() {
+        let inputs = [
+            input(
+                "w1",
+                NOW,
+                vec![hook_prompt(NOW, "/w/app/.claude/worktrees/a1")],
+            ),
+            input(
+                "w2",
+                NOW,
+                vec![hook_prompt(NOW, "/w/app/.claude/worktrees/a1/web")],
+            ),
+            input(
+                "w3",
+                NOW,
+                vec![hook_prompt(NOW, "/w/app/.claude/worktrees/a2")],
+            ),
+            input("main", NOW, vec![hook_prompt(NOW, "/w/app/src")]),
+            input("git-wt", NOW, vec![hook_prompt(NOW, "/w/app-feature")]),
+            input("none", NOW, vec![]),
+        ];
+        let mut repos = BTreeMap::new();
+        repos.insert(
+            "/w/app/src".to_string(),
+            resolution("/w/app", "/w/app", RepoBasis::GitDir, true),
+        );
+        repos.insert(
+            "/w/app-feature".to_string(),
+            resolution("/w/app", "/w/app-feature", RepoBasis::GitWorktreeFile, true),
+        );
+
+        let report = grouped(&inputs, &repos);
+
+        assert_eq!(report.repositories.len(), 2);
+        let app = &report.repositories[0];
+        assert_eq!((app.name.as_str(), app.path.as_str()), ("app", "/w/app"));
+        assert_eq!(app.sessions, 5);
+        let task_paths: Vec<&str> = app.tasks.iter().map(|t| t.ledger.path.as_str()).collect();
+        assert_eq!(
+            task_paths,
+            [
+                "/w/app/.claude/worktrees/a1",
+                "/w/app",
+                "/w/app-feature",
+                "/w/app/.claude/worktrees/a2"
+            ]
+        );
+        assert_eq!(app.tasks[0].ledger.sessions, 2);
+        assert_eq!(app.tasks[0].basis, RepoBasis::ClaudeWorktreePath);
+        assert!(!app.tasks[0].inferred_as_of_now);
+        assert!(report.repositories[1].is_unknown);
+        assert_eq!(report.totals.repositories, 2);
+        assert_eq!(report.totals.tasks, 5);
+        // The legacy first-cwd list is unchanged: one entry per distinct cwd.
+        assert_eq!(report.projects.len(), 6);
+
+        let md = to_markdown(&report);
+        assert!(md.contains("### app (`/w/app`) — 5 session(s)"));
+        assert!(md.contains("#### a1 (`/w/app/.claude/worktrees/a1`)"));
+        assert!(md.contains("- Grouping basis: Claude Code worktree path in the recorded cwd\n"));
+        assert!(md.contains(
+            "- Grouping basis: `.git` directory or non-worktree `.git` file — inferred (as of now)"
+        ));
+        assert!(md.contains("- Grouping basis: git worktree `.git` file — inferred (as of now)"));
+        assert!(md.contains("- Grouping basis: no cwd observed"));
+        assert!(md.contains("- Repositories: 2 (5 task(s))"));
+    }
+
+    #[test]
+    fn repositories_with_the_same_basename_stay_separate() {
+        let inputs = [
+            input("x", NOW, vec![hook_prompt(NOW, "/x/app")]),
+            input("y", NOW, vec![hook_prompt(NOW, "/y/app")]),
+        ];
+
+        let report = grouped(&inputs, &BTreeMap::new());
+
+        let paths: Vec<&str> = report
+            .repositories
+            .iter()
+            .map(|r| r.path.as_str())
+            .collect();
+        assert_eq!(paths, ["/x/app", "/y/app"]);
+        assert!(report.repositories.iter().all(|r| r.name == "app"));
+        assert!(report
+            .repositories
+            .iter()
+            .all(|r| r.tasks[0].basis == RepoBasis::RecordedCwd && !r.tasks[0].inferred_as_of_now));
+    }
+
+    #[test]
+    fn resolve_repositories_reads_the_filesystem_once_per_first_cwd() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("app");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        let cwd = repo.join("src").to_string_lossy().into_owned();
+        let inputs = [
+            input("a", NOW, vec![hook_prompt(NOW, &cwd)]),
+            input("b", NOW, vec![hook_prompt(NOW, &cwd)]),
+            input("none", NOW, vec![]),
+        ];
+
+        let repos = resolve_repositories(&sessions_of(&inputs));
+
+        assert_eq!(repos.len(), 1);
+        assert_eq!(repos[&cwd].repo_path, repo.to_string_lossy());
+        assert!(repos[&cwd].inferred_as_of_now);
+    }
 
     #[test]
     fn utc_today_excludes_yesterday_end_and_includes_today_start() {

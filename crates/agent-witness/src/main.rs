@@ -123,18 +123,25 @@ struct InventoryArgs {
 /// exclusive; omit all three to aggregate all recorded history.
 #[derive(Debug, Args)]
 struct DigestArgs {
-    /// Only include sessions started in the current UTC calendar day, not local
-    /// time.
+    /// Only include sessions started in the current calendar day (UTC unless
+    /// `--tz` or `--local` is given).
     #[arg(long)]
     today: bool,
-    /// Only include sessions started in the last 7 UTC calendar days including
-    /// today.
+    /// Only include sessions started in the last 7 calendar days including
+    /// today (UTC unless `--tz` or `--local` is given).
     #[arg(long)]
     week: bool,
     /// Only include sessions started at or after this relative time (e.g. `30d`,
     /// `7d`, `24h`). Omit all window flags for all recorded history.
     #[arg(long, value_name = "WHEN")]
     since: Option<String>,
+    /// Compute `--today` / `--week` calendar days in this IANA time zone (e.g.
+    /// `Asia/Tokyo`) and state the bounds in it.
+    #[arg(long, value_name = "IANA", conflicts_with = "local")]
+    tz: Option<String>,
+    /// Like `--tz`, using this machine's time zone.
+    #[arg(long)]
+    local: bool,
     /// Emit machine-readable JSON instead of markdown (same data).
     #[arg(long)]
     json: bool,
@@ -398,7 +405,8 @@ async fn main() -> Result<()> {
             let now_ms = SystemClock.now_ms();
             let mode =
                 digest::window_mode_from_flags(args.today, args.week, args.since.as_deref())?;
-            let since_ms = digest::window_since_ms(mode, now_ms);
+            let zone = digest::ZoneContext::from_flags(args.tz.as_deref(), args.local)?;
+            let since_ms = digest::window_since_ms_in(mode, now_ms, &zone)?;
             // Fresh `summary.json` sidecars skip re-reading event logs (#87);
             // anything else is read in full and its sidecar rebuilt.
             let (sessions, sidecars) = summary::collect_digest_sessions(&store, true)?;
@@ -409,7 +417,16 @@ async fn main() -> Result<()> {
                     sidecars.corrupt
                 );
             }
-            let report = digest::build_digest_from_sessions(&sessions, now_ms, since_ms, mode);
+            // Repository/task resolution reads the filesystem now (issue #88);
+            // results from it are labelled inferred (as of now) in the output.
+            let repos = digest::resolve_repositories(&sessions);
+            let window = digest::DigestWindow {
+                now_ms,
+                since_ms,
+                mode,
+                zone: &zone,
+            };
+            let report = digest::build_digest_grouped(&sessions, &window, &repos);
             let rendered = if args.json {
                 digest::to_json(&report)?
             } else {
