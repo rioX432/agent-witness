@@ -16,6 +16,13 @@ agent-witness emit --agent codex --codex-rollout    # in the Codex hook command
 agent-witness watch --codex-rollout                 # if you run the daemon
 ```
 
+The flag is read by whichever process parses the hook. When a `watch` daemon
+is running and acknowledges the event, the daemon does the parsing and only
+`watch`'s flags apply: `emit --codex-rollout` alone then has no effect. `emit`'s
+flag applies only when no daemon acknowledges (the direct-store fallback). If
+you run the daemon, pass `--codex-rollout` to `watch`; pass it to `emit` too so
+the fallback path behaves the same when the daemon is down.
+
 `--no-transcript` is the master switch and turns this adapter off too (the two
 flags conflict). `init --codex` does not add the flag: append it to the
 `agent-witness emit --agent codex` commands it installed. `init` keeps extra
@@ -26,7 +33,16 @@ options when it re-runs, and `init --remove` still recognizes the entries.
 It reads exactly the `transcript_path` the hook supplied, never a directory or
 glob. If that `.jsonl` is gone, it reads the exact `<path>.zst` sibling (Codex
 compresses old rollouts transparently). Decompression uses `ruzstd`, a pure-Rust
-decoder, capped at 2 GiB of output.
+decoder; the compressed input is streamed.
+
+One read holds at most 256 MiB in memory (`MAX_ROLLOUT_READ_BYTES`): for a
+plain `.jsonl`, the bytes from where the read starts to the end of the file;
+for a `.jsonl.zst`, the decompressed output. A read that would exceed it is not
+parsed. The hook logs it, the sidecar records `read_skipped` (reason
+`over_byte_cap`, the cap, and the size when known), `usage.json` keeps whatever
+earlier reads wrote, and the report shows a "Latest read skipped" line. The next
+read that fits clears the record. Within one read, a file still being appended
+is cut at the cap and its trailing partial line waits for the next read.
 
 | Rollout line | What is kept |
 |---|---|
@@ -62,8 +78,11 @@ detail pane attach an outcome to the hook tool call with the **same** id:
 
 The JSON report adds an `observed` object beside `status` (never inside it) and
 a top-level `codex_rollout` section: CLI version, models, aborted turns, line
-accounting and the format basis. The claim panel's test-command list shows the
-same note; its cues still read only the hook status.
+accounting and the format basis. `outcomes_matched` counts distinct rollout call
+ids attached to at least one recorded hook call, not timeline rows. Values
+copied from the sidecar are backslash-escaped in the markdown report so a token
+such as `review_ended` cannot start emphasis or a link. The claim panel's
+test-command list shows the same note; its cues still read only the hook status.
 
 Usage goes to `usage.json` with `source: "codex_rollout"`,
 `token_semantics: "openai_responses"` and `cli_version`. Per-model totals come
@@ -73,6 +92,14 @@ are not Anthropic counters: `input_tokens` includes `cached_input_tokens` and
 own fields and the Anthropic cache fields stay 0. A rollout with only
 `token_count` events (older CLI versions) gets `source_status: no_usage_parsed`
 and keeps the cumulative counters as an unattributed `thread_total`.
+
+`digest` keeps the two families apart. A per-model row carries
+`token_semantics: "openai_responses"` in JSON (absent on Claude rows), with
+`cached_input_tokens` and `reasoning_output_tokens` beside the totals, and the
+markdown shows it as `input incl. cached N, cached input N, output incl.
+reasoning N, reasoning N` instead of the Anthropic cache columns. Rows are
+keyed by (semantics, model), so OpenAI and Anthropic counters are never summed
+into one row, even under the same model name.
 
 ## Incremental reads
 

@@ -20,15 +20,21 @@
 //! dedup state never mixes two file versions. A compressed file is always
 //! decompressed in full (no random access), but only new lines are parsed.
 //!
+//! Memory bound: one read holds at most [`MAX_ROLLOUT_READ_BYTES`] (plain bytes
+//! from the read start, or decompressed output). A larger read is skipped and
+//! recorded in the sidecar ([`RolloutReadSkip`]) instead of loaded.
+//!
 //! Isolation: every failure is returned to the caller, which logs and swallows
 //! it. Nothing here can affect the canonical hook record.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use agent_witness_core::codex_rollout::CURSOR_TAIL_BYTES;
-use agent_witness_core::{apply_codex_rollout_chunk, fnv1a64, CodexRolloutEvidence, SessionStore};
+use agent_witness_core::codex_rollout::{CURSOR_TAIL_BYTES, SKIP_REASON_OVER_BYTE_CAP};
+use agent_witness_core::{
+    apply_codex_rollout_chunk, fnv1a64, CodexRolloutEvidence, RolloutReadSkip, SessionStore,
+};
 use anyhow::{bail, Context, Result};
 
 /// The Codex rollout adapter is OFF unless `--codex-rollout` is passed. Unlike
@@ -40,9 +46,14 @@ pub const CODEX_ROLLOUT_ENABLED_DEFAULT: bool = false;
 
 const JSONL_SUFFIX: &str = ".jsonl";
 const ZST_SUFFIX: &str = ".zst";
-/// Refuse to decompress past this many bytes (a corrupt or hostile `.zst`
-/// must not exhaust memory in a hook process).
-pub const MAX_DECOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// The most bytes one read may hold in memory: for a plain `.jsonl`, the bytes
+/// from where the read starts to the end of the file; for a `.jsonl.zst`, the
+/// decompressed output (the compressed input is streamed, never buffered). A
+/// read that would exceed it is skipped, logged by the caller, and recorded in
+/// the sidecar as [`RolloutReadSkip`]; a corrupt or oversized rollout must not
+/// exhaust memory in a hook process. 256 MiB is roughly ten times the largest
+/// rollout measured locally (26.5 MB, see `docs/codex-rollout.md`).
+pub const MAX_ROLLOUT_READ_BYTES: u64 = 256 * 1024 * 1024;
 const NEWLINE: u8 = b'\n';
 
 /// How a read used the stored cursor.
@@ -85,29 +96,33 @@ fn resolve(path: &str) -> Result<(PathBuf, bool)> {
     bail!("rollout file not found: {path}")
 }
 
-/// Decompress a whole `.zst` file (all frames), bounded by
-/// [`MAX_DECOMPRESSED_BYTES`].
-fn decompress(path: &Path) -> Result<Vec<u8>> {
-    let compressed = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut cursor = std::io::Cursor::new(compressed.as_slice());
+/// Decompress a whole `.zst` file (all frames), streaming the compressed input
+/// and stopping once the output would exceed `limit` bytes (`None`).
+fn decompress(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut reader = BufReader::new(file);
     let mut out = Vec::new();
-    while (cursor.position() as usize) < compressed.len() {
-        let decoder = ruzstd::decoding::StreamingDecoder::new(&mut cursor)
+    loop {
+        let at_eof = reader
+            .fill_buf()
+            .with_context(|| format!("reading {}", path.display()))?
+            .is_empty();
+        if at_eof {
+            break;
+        }
+        let decoder = ruzstd::decoding::StreamingDecoder::new(&mut reader)
             .map_err(|e| anyhow::anyhow!("zstd frame header in {}: {e}", path.display()))?;
-        let remaining = MAX_DECOMPRESSED_BYTES.saturating_sub(out.len() as u64);
+        let remaining = limit.saturating_sub(out.len() as u64);
         // Read one byte past the budget so an over-limit stream is detected.
         decoder
             .take(remaining.saturating_add(1))
             .read_to_end(&mut out)
             .with_context(|| format!("decompressing {}", path.display()))?;
-        if out.len() as u64 > MAX_DECOMPRESSED_BYTES {
-            bail!(
-                "decompressed rollout exceeds {MAX_DECOMPRESSED_BYTES} bytes: {}",
-                path.display()
-            );
+        if out.len() as u64 > limit {
+            return Ok(None);
         }
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Bytes loaded for one read: `buf` holds the file's bytes from `base`, and
@@ -119,70 +134,111 @@ struct Loaded {
     mode: ReadMode,
 }
 
+/// The outcome of loading: bytes to parse, or a refusal over the byte cap.
+enum Load {
+    Bytes(Loaded),
+    OverCap { would_read_bytes: Option<u64> },
+}
+
 /// Whether `buf[..end]`'s last up-to-4-KiB matches the cursor hash.
 fn tail_matches(buf: &[u8], end: usize, expected: u64) -> bool {
     let tail = CURSOR_TAIL_BYTES as usize;
     end <= buf.len() && fnv1a64(&buf[end.saturating_sub(tail)..end]) == expected
 }
 
-fn load_plain(path: &Path, prior: Option<&CodexRolloutEvidence>) -> Result<Loaded> {
+/// Read at most `limit` bytes of `file` from `start`. A file that grows past
+/// the limit during the read is cut there; the trailing partial line is then
+/// left for the next read like any other.
+fn read_from(file: &mut File, path: &Path, start: u64, limit: u64) -> Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(start))
+        .with_context(|| format!("seeking {}", path.display()))?;
+    let mut buf = Vec::new();
+    file.take(limit)
+        .read_to_end(&mut buf)
+        .with_context(|| format!("reading {}", path.display()))?;
+    Ok(buf)
+}
+
+fn load_plain(path: &Path, prior: Option<&CodexRolloutEvidence>, limit: u64) -> Result<Load> {
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    if let Some(prior) = prior {
+    let len = file
+        .metadata()
+        .with_context(|| format!("reading metadata of {}", path.display()))?
+        .len();
+    if let Some(prior) = prior.filter(|p| p.cursor.offset <= len) {
         let offset = prior.cursor.offset;
         let start = offset.saturating_sub(CURSOR_TAIL_BYTES);
-        file.seek(SeekFrom::Start(start))
-            .with_context(|| format!("seeking {}", path.display()))?;
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let would_read = len - start;
+        if would_read > limit {
+            return Ok(Load::OverCap {
+                would_read_bytes: Some(would_read),
+            });
+        }
+        let buf = read_from(&mut file, path, start, limit)?;
         let resume_at = (offset - start) as usize;
         if tail_matches(&buf, resume_at, prior.cursor.tail_fnv1a) {
-            return Ok(Loaded {
+            return Ok(Load::Bytes(Loaded {
                 buf,
                 base: start,
                 resume_at,
                 mode: ReadMode::Incremental,
-            });
+            }));
         }
-        file.seek(SeekFrom::Start(0))
-            .with_context(|| format!("seeking {}", path.display()))?;
     }
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf)
-        .with_context(|| format!("reading {}", path.display()))?;
-    Ok(Loaded {
+    if len > limit {
+        return Ok(Load::OverCap {
+            would_read_bytes: Some(len),
+        });
+    }
+    let buf = read_from(&mut file, path, 0, limit)?;
+    Ok(Load::Bytes(Loaded {
         buf,
         base: 0,
         resume_at: 0,
         mode: ReadMode::Full,
-    })
+    }))
 }
 
-fn load_compressed(path: &Path, prior: Option<&CodexRolloutEvidence>) -> Result<Loaded> {
-    let buf = decompress(path)?;
+fn load_compressed(path: &Path, prior: Option<&CodexRolloutEvidence>, limit: u64) -> Result<Load> {
+    let Some(buf) = decompress(path, limit)? else {
+        return Ok(Load::OverCap {
+            would_read_bytes: None,
+        });
+    };
     let resume = prior.and_then(|p| {
         let offset = usize::try_from(p.cursor.offset).ok()?;
         tail_matches(&buf, offset, p.cursor.tail_fnv1a).then_some(offset)
     });
-    Ok(match resume {
-        Some(resume_at) => Loaded {
-            buf,
-            base: 0,
-            resume_at,
-            mode: ReadMode::Incremental,
-        },
-        None => Loaded {
-            buf,
-            base: 0,
-            resume_at: 0,
-            mode: ReadMode::Full,
-        },
-    })
+    let (resume_at, mode) = match resume {
+        Some(resume_at) => (resume_at, ReadMode::Incremental),
+        None => (0, ReadMode::Full),
+    };
+    Ok(Load::Bytes(Loaded {
+        buf,
+        base: 0,
+        resume_at,
+        mode,
+    }))
 }
 
 /// Read new complete lines from the rollout at `path` into the session's
-/// sidecar, then rewrite `usage.json` from it.
+/// sidecar, then rewrite `usage.json` from it. A read over
+/// [`MAX_ROLLOUT_READ_BYTES`] is skipped: see [`ingest_rollout_with_limit`].
 pub fn ingest_rollout(store: &SessionStore, session: &str, path: &str) -> Result<RolloutIngested> {
+    ingest_rollout_with_limit(store, session, path, MAX_ROLLOUT_READ_BYTES)
+}
+
+/// [`ingest_rollout`] with an explicit byte cap (tests inject a small one).
+///
+/// Over the cap nothing is parsed: the sidecar keeps what earlier reads
+/// produced (or starts empty) and records a [`RolloutReadSkip`], `usage.json`
+/// is left as it was, and an error is returned for the caller to log.
+pub fn ingest_rollout_with_limit(
+    store: &SessionStore,
+    session: &str,
+    path: &str,
+    limit: u64,
+) -> Result<RolloutIngested> {
     let (resolved, compressed) = resolve(path)?;
     let path_hash = fnv1a64(path.as_bytes());
     let prior = store.read_codex_rollout(session)?.filter(|ev| {
@@ -192,16 +248,38 @@ pub fn ingest_rollout(store: &SessionStore, session: &str, path: &str) -> Result
             && ev.cursor.compressed == compressed
     });
 
-    let loaded = if compressed {
-        load_compressed(&resolved, prior.as_ref())?
+    let load = if compressed {
+        load_compressed(&resolved, prior.as_ref(), limit)?
     } else {
-        load_plain(&resolved, prior.as_ref())?
+        load_plain(&resolved, prior.as_ref(), limit)?
+    };
+    let loaded = match load {
+        Load::Bytes(loaded) => loaded,
+        Load::OverCap { would_read_bytes } => {
+            let mut evidence = prior.unwrap_or_else(|| CodexRolloutEvidence::new(session));
+            evidence.read_skipped = Some(RolloutReadSkip {
+                reason: SKIP_REASON_OVER_BYTE_CAP.to_string(),
+                limit_bytes: limit,
+                would_read_bytes,
+                compressed,
+            });
+            store.write_codex_rollout(&evidence)?;
+            let size = would_read_bytes.map_or_else(
+                || "decompressed output".to_string(),
+                |n| format!("{n} bytes"),
+            );
+            bail!(
+                "rollout read over the {limit}-byte cap ({size}), not parsed: {}",
+                resolved.display()
+            );
+        }
     };
 
     let mut evidence = match (loaded.mode, prior) {
         (ReadMode::Incremental, Some(prior)) => prior,
         _ => CodexRolloutEvidence::new(session),
     };
+    evidence.read_skipped = None;
 
     // Only complete lines: a trailing partial line is left for the next read.
     let new_bytes = &loaded.buf[loaded.resume_at..];
@@ -363,5 +441,98 @@ mod tests {
         let bad = tmp.path().join("bad.jsonl.zst");
         std::fs::write(&bad, b"not zstd at all").unwrap();
         assert!(ingest_rollout(&store, "s", bad.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn full_read_over_the_byte_cap_is_skipped_and_recorded() {
+        let (_tmp, store, rollout) = setup();
+        let text = format!("{META}\n{}\n", end_line("call_1", 0));
+        append(&rollout, &text);
+        let p = rollout.to_str().unwrap();
+        let limit = (text.len() - 1) as u64;
+
+        let err = ingest_rollout_with_limit(&store, "s", p, limit).unwrap_err();
+        assert!(format!("{err:#}").contains("cap"));
+
+        // Nothing parsed, no usage claimed, the skip recorded with its sizes.
+        let sidecar = store.read_codex_rollout("s").unwrap().unwrap();
+        let skip = sidecar.read_skipped.clone().unwrap();
+        assert_eq!(skip.reason, SKIP_REASON_OVER_BYTE_CAP);
+        assert_eq!(skip.limit_bytes, limit);
+        assert_eq!(skip.would_read_bytes, Some(text.len() as u64));
+        assert!(!skip.compressed);
+        assert!(sidecar.outcomes.is_empty());
+        assert_eq!(sidecar.stats.total_lines, 0);
+        assert_eq!(store.read_usage("s").unwrap(), None);
+
+        // Within the cap the file is read and the skip record is cleared.
+        let read = ingest_rollout_with_limit(&store, "s", p, text.len() as u64).unwrap();
+        assert_eq!(read.mode, ReadMode::Full);
+        assert_eq!(read.evidence.outcomes["call_1"].exit_code, Some(0));
+        assert_eq!(read.evidence.read_skipped, None);
+        assert_eq!(
+            store.read_codex_rollout("s").unwrap().unwrap().read_skipped,
+            None
+        );
+    }
+
+    #[test]
+    fn incremental_read_over_the_byte_cap_keeps_earlier_evidence() {
+        let (_tmp, store, rollout) = setup();
+        let first = format!("{META}\n{}\n", end_line("call_1", 4));
+        append(&rollout, &first);
+        let p = rollout.to_str().unwrap();
+        let limit = (first.len() + 64) as u64;
+        ingest_rollout_with_limit(&store, "s", p, limit).unwrap();
+        let usage_before = store.read_usage("s").unwrap();
+
+        // The appended bytes push this read past the cap.
+        let more: String = (0..10)
+            .map(|i| format!("{}\n", end_line(&format!("c{i}"), 1)))
+            .collect();
+        append(&rollout, &more);
+        assert!(ingest_rollout_with_limit(&store, "s", p, limit).is_err());
+
+        let sidecar = store.read_codex_rollout("s").unwrap().unwrap();
+        assert_eq!(sidecar.outcomes.len(), 1);
+        assert_eq!(sidecar.outcomes["call_1"].exit_code, Some(4));
+        assert_eq!(sidecar.cursor.offset, first.len() as u64);
+        let skip = sidecar.read_skipped.unwrap();
+        // The read would start 4 KiB before the cursor (here: byte 0).
+        let start = (first.len() as u64).saturating_sub(CURSOR_TAIL_BYTES);
+        assert_eq!(
+            skip.would_read_bytes,
+            Some((first.len() + more.len()) as u64 - start)
+        );
+        assert_eq!(store.read_usage("s").unwrap(), usage_before);
+    }
+
+    #[test]
+    fn decompressed_output_over_the_byte_cap_is_skipped_and_recorded() {
+        let (tmp, store, _) = setup();
+        let plain = format!("{META}\n{}\n", end_line("call_1", 2));
+        let zst = ruzstd::encoding::compress_to_vec(
+            plain.as_bytes(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        let path = tmp.path().join("rollout-big.jsonl.zst");
+        std::fs::write(&path, &zst).unwrap();
+        let p = path.to_str().unwrap();
+
+        assert!(ingest_rollout_with_limit(&store, "s", p, (plain.len() - 1) as u64).is_err());
+        let skip = store
+            .read_codex_rollout("s")
+            .unwrap()
+            .unwrap()
+            .read_skipped
+            .unwrap();
+        assert_eq!(skip.reason, SKIP_REASON_OVER_BYTE_CAP);
+        assert_eq!(skip.would_read_bytes, None);
+        assert!(skip.compressed);
+        assert_eq!(store.read_usage("s").unwrap(), None);
+
+        // Exactly at the cap is allowed.
+        let read = ingest_rollout_with_limit(&store, "s", p, plain.len() as u64).unwrap();
+        assert_eq!(read.evidence.outcomes["call_1"].exit_code, Some(2));
     }
 }

@@ -43,7 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use agent_witness_core::{
     session_agent, AgentEvent, AgentIdentity, EventKind, ModelUsage, SessionStore, SessionUsage,
-    Source, StoreError,
+    Source, StoreError, CODEX_ROLLOUT_TOKEN_SEMANTICS as OPENAI_TOKEN_SEMANTICS,
 };
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -301,28 +301,65 @@ impl TestActivity {
 }
 
 /// Per-model token totals, summed across the sessions that had a usage sidecar.
+///
+/// A row carries ONE token semantics. Claude transcript usage (Anthropic
+/// Messages counters) has `token_semantics` absent and the four Anthropic
+/// fields; Codex rollout usage (`openai_responses`) has OpenAI counters where
+/// `input_tokens` already includes cached input and `output_tokens` already
+/// includes reasoning output. Rows are keyed by (semantics, model), so the two
+/// families are never summed into one row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelTokenTotals {
     /// The `message.model` these totals were reported under.
     pub model: String,
-    /// Sum of `input_tokens`.
+    /// Token-category semantics of this row; absent = Anthropic Messages (the
+    /// original meaning). `openai_responses` for Codex rollout usage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_semantics: Option<String>,
+    /// Sum of `input_tokens` (OpenAI rows: includes cached input).
     pub input_tokens: u64,
-    /// Sum of `output_tokens`.
+    /// Sum of `output_tokens` (OpenAI rows: includes reasoning output).
     pub output_tokens: u64,
-    /// Sum of `cache_creation_input_tokens`.
+    /// Sum of `cache_creation_input_tokens` (Anthropic only; 0 on OpenAI rows).
     pub cache_creation_input_tokens: u64,
-    /// Sum of `cache_read_input_tokens`.
+    /// Sum of `cache_read_input_tokens` (Anthropic only; 0 on OpenAI rows).
     pub cache_read_input_tokens: u64,
+    /// OpenAI rows only: sum of `cached_input_tokens` (a subset of input).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    /// OpenAI rows only: sum of `cache_write_input_tokens`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_input_tokens: Option<u64>,
+    /// OpenAI rows only: sum of `reasoning_output_tokens` (a subset of output).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_output_tokens: Option<u64>,
+}
+
+/// Map key for per-model totals: (token semantics, model). Semantics first so
+/// Anthropic (`None`) rows sort before OpenAI rows and existing Claude-only
+/// output keeps its model-name order.
+type ModelKey = (Option<String>, String);
+
+/// Add an optional OpenAI counter: present stays present, absent stays absent.
+fn add_opt(acc: Option<u64>, value: Option<u64>) -> Option<u64> {
+    match (acc, value) {
+        (None, None) => None,
+        (a, v) => Some(a.unwrap_or(0).saturating_add(v.unwrap_or(0))),
+    }
 }
 
 impl ModelTokenTotals {
-    fn zero(model: &str) -> Self {
+    fn zero(model: &str, token_semantics: Option<&str>) -> Self {
         Self {
             model: model.to_string(),
+            token_semantics: token_semantics.map(str::to_string),
             input_tokens: 0,
             output_tokens: 0,
             cache_creation_input_tokens: 0,
             cache_read_input_tokens: 0,
+            cached_input_tokens: None,
+            cache_write_input_tokens: None,
+            reasoning_output_tokens: None,
         }
     }
 
@@ -335,6 +372,21 @@ impl ModelTokenTotals {
         self.cache_read_input_tokens = self
             .cache_read_input_tokens
             .saturating_add(usage.cache_read_input_tokens);
+        if self.is_openai() {
+            self.cached_input_tokens =
+                add_opt(self.cached_input_tokens, usage.cached_input_tokens).or(Some(0));
+            self.cache_write_input_tokens = add_opt(
+                self.cache_write_input_tokens,
+                usage.cache_write_input_tokens,
+            );
+            self.reasoning_output_tokens =
+                add_opt(self.reasoning_output_tokens, usage.reasoning_output_tokens).or(Some(0));
+        }
+    }
+
+    /// Whether this row carries OpenAI Responses semantics.
+    fn is_openai(&self) -> bool {
+        self.token_semantics.as_deref() == Some(OPENAI_TOKEN_SEMANTICS)
     }
 
     /// Whether this model recorded no tokens at all. Such a row (e.g. Claude
@@ -345,7 +397,21 @@ impl ModelTokenTotals {
             && self.output_tokens == 0
             && self.cache_creation_input_tokens == 0
             && self.cache_read_input_tokens == 0
+            && self.cached_input_tokens.unwrap_or(0) == 0
+            && self.cache_write_input_tokens.unwrap_or(0) == 0
+            && self.reasoning_output_tokens.unwrap_or(0) == 0
     }
+}
+
+/// Distinct model names across rows, sorted and deduplicated (a model can
+/// appear under two semantics; it is still one model used).
+fn distinct_models(per_model: &[ModelTokenTotals]) -> Vec<String> {
+    per_model
+        .iter()
+        .map(|m| m.model.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// One project's aggregated ledger for the window.
@@ -709,7 +775,7 @@ pub fn build_digest_grouped(
     let mut tasks: BTreeMap<(ProjectKey, String, String), TaskAcc> = BTreeMap::new();
     let mut projects: BTreeMap<(ProjectKey, String), ProjectAcc> = BTreeMap::new();
     let mut global_files: BTreeSet<String> = BTreeSet::new();
-    let mut global_models: BTreeMap<String, ModelTokenTotals> = BTreeMap::new();
+    let mut global_models: BTreeMap<ModelKey, ModelTokenTotals> = BTreeMap::new();
     let mut honesty = HonestySurfaces {
         sessions_usage_unavailable: 0,
         unknown_project_sessions: 0,
@@ -738,7 +804,11 @@ pub fn build_digest_grouped(
             global_files.insert(path.clone());
         }
         for usage in &metrics.per_model {
-            merge_model(&mut global_models, usage);
+            merge_model(
+                &mut global_models,
+                usage,
+                metrics.token_semantics.as_deref(),
+            );
         }
 
         let key = if metrics.is_unknown {
@@ -932,6 +1002,8 @@ struct SessionMetrics {
     flags: FlagCounts,
     test_activity: TestActivity,
     per_model: Vec<ModelUsage>,
+    /// The sidecar's `token_semantics` (absent = Anthropic Messages).
+    token_semantics: Option<String>,
     usage_unavailable: bool,
 }
 
@@ -959,9 +1031,13 @@ fn session_metrics(input: &DigestSession) -> SessionMetrics {
     // A missing sidecar is "usage unavailable" (contributes zero, never recorded
     // as zero tokens). A present sidecar with no parseable usage simply has an
     // empty `per_model` — it is available, just empty.
-    let (per_model, usage_unavailable) = match &input.usage {
-        Some(usage) => (usage.per_model.clone(), false),
-        None => (Vec::new(), true),
+    let (per_model, token_semantics, usage_unavailable) = match &input.usage {
+        Some(usage) => (
+            usage.per_model.clone(),
+            usage.token_semantics.clone(),
+            false,
+        ),
+        None => (Vec::new(), None, true),
     };
     let m = input.metrics.clone();
     SessionMetrics {
@@ -978,6 +1054,7 @@ fn session_metrics(input: &DigestSession) -> SessionMetrics {
         flags: m.flags,
         test_activity: m.test_activity,
         per_model,
+        token_semantics,
         usage_unavailable,
     }
 }
@@ -1080,7 +1157,7 @@ struct ProjectAcc {
     files: BTreeSet<String>,
     flags: FlagCounts,
     test_activity: TestActivity,
-    per_model: BTreeMap<String, ModelTokenTotals>,
+    per_model: BTreeMap<ModelKey, ModelTokenTotals>,
     usage_unavailable: usize,
     multi_cwd: usize,
 }
@@ -1119,7 +1196,11 @@ impl ProjectAcc {
         self.flags.warning += metrics.flags.warning;
         self.test_activity.merge(&metrics.test_activity);
         for usage in &metrics.per_model {
-            merge_model(&mut self.per_model, usage);
+            merge_model(
+                &mut self.per_model,
+                usage,
+                metrics.token_semantics.as_deref(),
+            );
         }
         if metrics.usage_unavailable {
             self.usage_unavailable += 1;
@@ -1137,7 +1218,7 @@ impl ProjectAcc {
             .into_values()
             .filter(|m| !m.is_zero())
             .collect();
-        let models_used = per_model.iter().map(|m| m.model.clone()).collect();
+        let models_used = distinct_models(&per_model);
         ProjectDigest {
             agent: self.agent,
             name: self.name,
@@ -1159,10 +1240,15 @@ impl ProjectAcc {
     }
 }
 
-/// Merge one model's usage into a per-model totals map.
-fn merge_model(map: &mut BTreeMap<String, ModelTokenTotals>, usage: &ModelUsage) {
-    map.entry(usage.model.clone())
-        .or_insert_with(|| ModelTokenTotals::zero(&usage.model))
+/// Merge one model's usage into a per-model totals map, keyed by
+/// (semantics, model) so Anthropic and OpenAI counters never share a row.
+fn merge_model(
+    map: &mut BTreeMap<ModelKey, ModelTokenTotals>,
+    usage: &ModelUsage,
+    token_semantics: Option<&str>,
+) {
+    map.entry((token_semantics.map(str::to_string), usage.model.clone()))
+        .or_insert_with(|| ModelTokenTotals::zero(&usage.model, token_semantics))
         .add(usage);
 }
 
@@ -1172,7 +1258,7 @@ fn merge_model(map: &mut BTreeMap<String, ModelTokenTotals>, usage: &ModelUsage)
 fn overall_totals(
     projects: &[ProjectDigest],
     global_files: &BTreeSet<String>,
-    global_models: BTreeMap<String, ModelTokenTotals>,
+    global_models: BTreeMap<ModelKey, ModelTokenTotals>,
 ) -> OverallTotals {
     // Drop zero-token models (e.g. `<synthetic>`) from the global roll-up too, so
     // markdown and JSON stay consistent with the per-project sections (#71).
@@ -1192,7 +1278,7 @@ fn overall_totals(
         files_touched: global_files.len(),
         flags: FlagCounts::default(),
         test_activity: TestActivity::default(),
-        models_used: global_per_model.iter().map(|m| m.model.clone()).collect(),
+        models_used: distinct_models(&global_per_model),
         per_model: global_per_model,
     };
     for project in projects {
@@ -1479,17 +1565,44 @@ fn render_model_totals(out: &mut String, per_model: &[ModelTokenTotals]) {
         return;
     }
     for model in per_model {
-        push_line(
-            out,
-            &format!(
-                "  - {}: input {}, output {}, cache-creation {}, cache-read {}",
+        push_line(out, &model_totals_line(model));
+    }
+}
+
+/// One per-model row in its own semantics' categories. Anthropic rows keep the
+/// original four columns; OpenAI Responses rows show input incl. cached,
+/// cached input, output incl. reasoning and reasoning — never the Anthropic
+/// cache columns, which do not apply. Any other recorded semantics is named
+/// rather than rendered under Anthropic labels.
+fn model_totals_line(model: &ModelTokenTotals) -> String {
+    match model.token_semantics.as_deref() {
+        None => format!(
+            "  - {}: input {}, output {}, cache-creation {}, cache-read {}",
+            model.model,
+            model.input_tokens,
+            model.output_tokens,
+            model.cache_creation_input_tokens,
+            model.cache_read_input_tokens,
+        ),
+        Some(OPENAI_TOKEN_SEMANTICS) => {
+            let cache_write = match model.cache_write_input_tokens {
+                Some(n) if n > 0 => format!(", cache-write input {n}"),
+                _ => String::new(),
+            };
+            format!(
+                "  - {} ({OPENAI_TOKEN_SEMANTICS}): input incl. cached {}, cached input {}, \
+                 output incl. reasoning {}, reasoning {}{cache_write}",
                 model.model,
                 model.input_tokens,
+                model.cached_input_tokens.unwrap_or(0),
                 model.output_tokens,
-                model.cache_creation_input_tokens,
-                model.cache_read_input_tokens,
-            ),
-        );
+                model.reasoning_output_tokens.unwrap_or(0),
+            )
+        }
+        Some(other) => format!(
+            "  - {} ({other}): input {}, output {}",
+            model.model, model.input_tokens, model.output_tokens,
+        ),
     }
 }
 
@@ -1664,6 +1777,30 @@ mod tests {
             r#"{{"type":"assistant","message":{{"id":"m","model":"{model}","content":[],"usage":{{"input_tokens":{input},"output_tokens":{output}}}}}}}"#
         );
         agent_witness_core::aggregate_transcript_usage(&line, "s")
+    }
+
+    /// A Codex rollout `usage.json` sidecar (OpenAI Responses semantics).
+    fn codex_usage(
+        model: &str,
+        input: u64,
+        cached: u64,
+        output: u64,
+        reasoning: u64,
+    ) -> SessionUsage {
+        serde_json::from_value(json!({
+            "v": 1, "session": "s", "source": "codex_rollout", "source_status": "ok",
+            "attribution": "observed", "adapter_version": 1, "messages_counted": 1,
+            "messages_missing_usage": 0, "assistant_lines_missing_message_id": 0,
+            "duplicate_usage_lines_deduped": 0,
+            "per_model": [{
+                "model": model, "messages": 1, "input_tokens": input, "output_tokens": output,
+                "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+                "cached_input_tokens": cached, "cache_write_input_tokens": 0,
+                "reasoning_output_tokens": reasoning, "total_tokens": input + output
+            }],
+            "token_semantics": "openai_responses"
+        }))
+        .unwrap()
     }
 
     fn input(id: &str, created_ts: i64, events: Vec<AgentEvent>) -> SessionInput {
@@ -2195,6 +2332,75 @@ mod tests {
         assert!(!proj.models_used.iter().any(|m| m == "<synthetic>"));
         assert_eq!(report.totals.per_model.len(), 1);
         assert!(!to_markdown(&report).contains("<synthetic>"));
+    }
+
+    #[test]
+    fn openai_usage_renders_its_own_categories_and_never_merges_with_anthropic() {
+        let claude = SessionInput {
+            usage: Some(usage_with("shared-model", 10, 20)),
+            ..input("c", NOW, vec![hook_prompt(NOW, "/w/proj")])
+        };
+        let codex = SessionInput {
+            usage: Some(codex_usage("shared-model", 100, 40, 30, 5)),
+            ..input("x", NOW, vec![hook_prompt(NOW, "/w/proj")])
+        };
+
+        let report = digest_all(&[claude, codex]);
+        let md = to_markdown(&report);
+
+        // Same model name, two semantics: two rows, never one summed row.
+        let proj = project(&report, "proj");
+        assert_eq!(proj.per_model.len(), 2);
+        assert_eq!(proj.models_used, vec!["shared-model"]);
+        assert_eq!(report.totals.per_model.len(), 2);
+        assert!(
+            md.contains("  - shared-model: input 10, output 20, cache-creation 0, cache-read 0")
+        );
+        assert!(md.contains(
+            "  - shared-model (openai_responses): input incl. cached 100, cached input 40, \
+             output incl. reasoning 30, reasoning 5"
+        ));
+        // The OpenAI row is never shown under the Anthropic cache labels.
+        assert!(!md.contains("input 100, output 30, cache-creation"));
+        assert!(!md.contains("input 110"));
+    }
+
+    #[test]
+    fn openai_usage_json_carries_semantics_and_openai_counters() {
+        let s1 = SessionInput {
+            usage: Some(codex_usage("gpt-x", 100, 40, 30, 5)),
+            ..input("a", NOW, vec![hook_prompt(NOW, "/w/proj")])
+        };
+        let s2 = SessionInput {
+            usage: Some(codex_usage("gpt-x", 10, 4, 3, 1)),
+            ..input("b", NOW, vec![hook_prompt(NOW, "/w/proj")])
+        };
+        let claude = SessionInput {
+            usage: Some(usage_with("claude-m", 1, 2)),
+            ..input("c", NOW, vec![hook_prompt(NOW, "/w/proj")])
+        };
+
+        let report = digest_all(&[s1, s2, claude]);
+        let json: Value = serde_json::from_str(&to_json(&report).unwrap()).unwrap();
+
+        let rows = json["projects"][0]["per_model"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        // Anthropic row first and unchanged in shape: no semantics, no OpenAI keys.
+        assert_eq!(rows[0]["model"], json!("claude-m"));
+        assert!(rows[0].get("token_semantics").is_none());
+        assert!(rows[0].get("cached_input_tokens").is_none());
+        assert!(rows[0].get("reasoning_output_tokens").is_none());
+        // OpenAI row: semantics carried, counters summed in their own categories.
+        assert_eq!(rows[1]["model"], json!("gpt-x"));
+        assert_eq!(rows[1]["token_semantics"], json!("openai_responses"));
+        assert_eq!(rows[1]["input_tokens"], json!(110));
+        assert_eq!(rows[1]["cached_input_tokens"], json!(44));
+        assert_eq!(rows[1]["output_tokens"], json!(33));
+        assert_eq!(rows[1]["reasoning_output_tokens"], json!(6));
+        assert_eq!(
+            json["totals"]["per_model"][1]["token_semantics"],
+            json!("openai_responses")
+        );
     }
 
     // --- flags ------------------------------------------------------------

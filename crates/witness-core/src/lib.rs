@@ -29,8 +29,9 @@ pub mod transcript;
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use codex_rollout::{
     apply_chunk as apply_codex_rollout_chunk, CodexRolloutEvidence, CodexTokens, CommandOutcome,
-    OutcomeStatus, RolloutCursor, RolloutStats, TurnInterrupt,
+    OutcomeStatus, RolloutCursor, RolloutReadSkip, RolloutStats, TurnInterrupt,
     ADAPTER_NAME as CODEX_ROLLOUT_ADAPTER_NAME, ADAPTER_VERSION as CODEX_ROLLOUT_ADAPTER_VERSION,
+    TOKEN_SEMANTICS as CODEX_ROLLOUT_TOKEN_SEMANTICS,
 };
 pub use event::{
     effective_agent, infer_agent_from_transcript, session_agent, AgentBasis, AgentEvent,

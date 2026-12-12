@@ -242,6 +242,28 @@ pub struct RolloutCursor {
 /// Bytes hashed before the cursor offset to detect a rewritten/truncated file.
 pub const CURSOR_TAIL_BYTES: u64 = 4_096;
 
+/// Reason recorded when a read was refused because it would load more than the
+/// bridge's byte cap into memory.
+pub const SKIP_REASON_OVER_BYTE_CAP: &str = "over_byte_cap";
+
+/// Why the most recent read of the rollout was skipped without parsing. Cleared
+/// by the next read that parses. The evidence fields beside it are exactly what
+/// earlier reads produced; nothing from the skipped bytes is in them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolloutReadSkip {
+    /// Reason token, e.g. [`SKIP_REASON_OVER_BYTE_CAP`].
+    pub reason: String,
+    /// The byte cap in force for that read.
+    pub limit_bytes: u64,
+    /// Bytes the read would have loaded, when known before reading (plain
+    /// files). Absent for a compressed file, whose output size is only known
+    /// by decompressing past the cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub would_read_bytes: Option<u64>,
+    /// Whether the skipped representation was `.jsonl.zst`.
+    pub compressed: bool,
+}
+
 /// The per-session Codex rollout sidecar (`codex_rollout.json`). Derived and
 /// rebuildable from the rollout file; never authoritative over hook records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +305,10 @@ pub struct CodexRolloutEvidence {
     pub stats: RolloutStats,
     /// Incremental-read state.
     pub cursor: RolloutCursor,
+    /// Set when the latest read was skipped (e.g. over the byte cap); absent
+    /// after a read that parsed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_skipped: Option<RolloutReadSkip>,
 }
 
 impl CodexRolloutEvidence {
@@ -306,6 +332,7 @@ impl CodexRolloutEvidence {
             usage: CodexUsageAccumulator::default(),
             stats: RolloutStats::default(),
             cursor: RolloutCursor::default(),
+            read_skipped: None,
         }
     }
 

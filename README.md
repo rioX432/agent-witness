@@ -143,7 +143,8 @@ A best-effort transcript adapter fills in what hooks never surface (assistant
 prose between tool calls) as `observed`-attribution events — disable with
 `--no-transcript` for a hooks-only canonical record. Details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-For Codex, an opt-in rollout adapter (`emit --agent codex --codex-rollout`) reads
+For Codex, an opt-in rollout adapter (`emit --agent codex --codex-rollout`, and
+`watch --codex-rollout` if you run the daemon, whose flags win when it is up) reads
 the session's rollout file (the hook's `transcript_path`) for structured exit
 codes, model, token usage and aborted turns. Exit codes are shown beside the
 hook status, e.g. `completed (exit 1, observed from rollout)`, and never

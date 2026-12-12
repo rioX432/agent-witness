@@ -94,7 +94,8 @@ pub struct RolloutSection {
     pub interrupts: Vec<agent_witness_core::TurnInterrupt>,
     /// Structured outcomes in the rollout.
     pub outcomes: usize,
-    /// Structured outcomes attached to a recorded hook tool call.
+    /// Distinct rollout call ids attached to at least one recorded hook tool
+    /// call (a call id that appears on several timeline rows counts once).
     pub outcomes_matched: usize,
     /// Text-only tool outputs: exit unknown, text not parsed or stored.
     pub unstructured_outputs: usize,
@@ -102,6 +103,10 @@ pub struct RolloutSection {
     pub lines: agent_witness_core::RolloutStats,
     /// Where the parsed field names come from and how far they are verified.
     pub format_basis: String,
+    /// Set when the latest rollout read was skipped (e.g. over the byte cap);
+    /// the counts above then reflect earlier reads only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_skipped: Option<agent_witness_core::RolloutReadSkip>,
 }
 
 /// Headline metrics for the summary section.
@@ -209,6 +214,7 @@ pub fn build_report_with_rollout(
             unstructured_outputs: evidence.unstructured_outputs,
             lines: evidence.stats.clone(),
             format_basis: evidence.format_basis.clone(),
+            read_skipped: evidence.read_skipped.clone(),
         }
     });
     let first_ts = read.events.first().map(|e| e.ts);
@@ -711,10 +717,17 @@ fn render_rollout(out: &mut String, section: &Option<RolloutSection>) {
         if items.is_empty() {
             ABSENT.to_string()
         } else {
-            items.join(", ")
+            items
+                .iter()
+                .map(|item| escape_markdown(item))
+                .collect::<Vec<_>>()
+                .join(", ")
         }
     };
-    push_line(out, &format!("- Adapter: {}", section.adapter));
+    push_line(
+        out,
+        &format!("- Adapter: {}", escape_markdown(&section.adapter)),
+    );
     push_line(
         out,
         &format!("- CLI version: {}", list(&section.cli_versions)),
@@ -741,8 +754,8 @@ fn render_rollout(out: &mut String, section: &Option<RolloutSection>) {
             .interrupts
             .iter()
             .map(|i| match &i.turn_id {
-                Some(turn) => format!("{} ({turn})", i.reason),
-                None => i.reason.clone(),
+                Some(turn) => format!("{} ({})", escape_markdown(&i.reason), escape_markdown(turn)),
+                None => escape_markdown(&i.reason),
             })
             .collect();
         push_line(
@@ -767,8 +780,44 @@ fn render_rollout(out: &mut String, section: &Option<RolloutSection>) {
             lines.malformed
         ),
     );
-    push_line(out, &format!("- Format basis: {}", section.format_basis));
+    if let Some(skip) = &section.read_skipped {
+        let size = skip.would_read_bytes.map_or_else(
+            || "decompressed output".to_string(),
+            |n| format!("{n} bytes"),
+        );
+        push_line(
+            out,
+            &format!(
+                "- Latest read skipped: {} ({size} over the {}-byte cap); counts above are from earlier reads",
+                escape_markdown(&skip.reason),
+                skip.limit_bytes
+            ),
+        );
+    }
+    push_line(
+        out,
+        &format!("- Format basis: {}", escape_markdown(&section.format_basis)),
+    );
     push_line(out, "");
+}
+
+/// Backslash-escape the characters that can start inline markdown (emphasis,
+/// code, links, HTML, entities, tables, strikethrough) in a value copied from
+/// the rollout sidecar. Rollout tokens are checked to be short printable ASCII
+/// without spaces, but may still contain these; CommonMark allows a backslash
+/// before any ASCII punctuation, so escaping never changes the rendered text.
+fn escape_markdown(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~' | '&' | '#' | '!'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn render_timeline(out: &mut String, timeline: &[TimelineDigestEntry]) {
@@ -1397,5 +1446,43 @@ mod tests {
             .disclaimer
             .iter()
             .any(|line| line.contains("fires no completion hook")));
+    }
+
+    #[test]
+    fn rollout_tokens_are_markdown_escaped_and_a_skipped_read_is_shown() {
+        let mut evidence = agent_witness_core::CodexRolloutEvidence::new("s");
+        evidence.models = vec!["m*odel_x".to_string()];
+        evidence.cli_versions = vec!["0.1<b>".to_string()];
+        evidence.interrupts = vec![agent_witness_core::TurnInterrupt {
+            turn_id: Some("[t](u)".to_string()),
+            reason: "review_ended".to_string(),
+        }];
+        evidence.read_skipped = Some(agent_witness_core::RolloutReadSkip {
+            reason: "over_byte_cap".to_string(),
+            limit_bytes: 10,
+            would_read_bytes: Some(20),
+            compressed: false,
+        });
+
+        let report =
+            build_report_with_rollout("s", &read_with(Vec::new(), 0), None, Some(&evidence));
+        let markdown = render_markdown(&report);
+
+        assert!(markdown.contains("- Models: m\\*odel\\_x"));
+        assert!(markdown.contains("- CLI version: 0.1\\<b\\>"));
+        assert!(markdown.contains("review\\_ended (\\[t\\](u))"));
+        assert!(markdown
+            .contains("- Latest read skipped: over\\_byte\\_cap (20 bytes over the 10-byte cap)"));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            json["codex_rollout"]["read_skipped"]["limit_bytes"],
+            json!(10)
+        );
+    }
+
+    #[test]
+    fn escape_markdown_leaves_plain_tokens_alone() {
+        assert_eq!(escape_markdown("gpt-5.5-codex"), "gpt-5.5-codex");
+        assert_eq!(escape_markdown("a&b|c~d`e"), "a\\&b\\|c\\~d\\`e");
     }
 }

@@ -12,7 +12,7 @@
 //! dropped or assumed successful. It surfaces as [`ToolStatus::NoResult`],
 //! because absence of a result is ambiguous, never evidence of success or failure.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use agent_witness_core::{
     effective_agent, AgentBasis, AgentEvent, AgentIdentity, AgentName, Attribution,
@@ -158,22 +158,22 @@ impl ObservedOutcomeView {
 /// Codex passes the model's tool `call_id` as the hook `tool_use_id` (upstream
 /// `hook_runtime` / `tools::registry`); some tool paths may substitute another
 /// id, in which case nothing matches and nothing is attached — never a guess by
-/// order or timing. Returns how many rows received an outcome.
+/// order or timing. Returns how many distinct call ids were attached to at
+/// least one row (a call id repeated across rows counts once).
 pub fn attach_observed_outcomes(
     entries: &mut [TimelineEntry],
     evidence: &CodexRolloutEvidence,
 ) -> usize {
-    let mut attached = 0;
+    let mut attached: BTreeSet<String> = BTreeSet::new();
     for entry in entries.iter_mut().filter(|e| e.tool_status.is_some()) {
-        let outcome = str_field(&entry.call, FIELD_TOOL_USE_ID)
-            .and_then(|id| evidence.outcomes.get(id))
-            .cloned();
-        if outcome.is_some() {
-            attached += 1;
+        let id = str_field(&entry.call, FIELD_TOOL_USE_ID);
+        let outcome = id.and_then(|id| evidence.outcomes.get(id)).cloned();
+        if let (Some(id), Some(_)) = (id, &outcome) {
+            attached.insert(id.to_string());
         }
         entry.observed = outcome;
     }
-    attached
+    attached.len()
 }
 
 /// Group events (in file order) into timeline entries.
@@ -678,5 +678,43 @@ mod tests {
         assert_eq!(entries[0].tool_status, Some(ToolStatus::Completed));
         assert_eq!(entries[1].observed, None);
         assert_eq!(entries[1].tool_status, Some(ToolStatus::NoResult));
+    }
+
+    #[test]
+    fn matched_count_is_distinct_call_ids_not_rows() {
+        let codex = |ts: i64, payload: Value| {
+            let mut event = AgentEvent::new(
+                ts,
+                "s",
+                Source::Hooks,
+                EventKind::ToolCall,
+                Attribution::Direct,
+                CONFIDENCE_CERTAIN,
+                payload,
+            );
+            event.agent = Some(AgentIdentity::configured(AgentName::Codex));
+            event
+        };
+        // Two rows carry the same call id (e.g. a repeated hook delivery).
+        let mut entries = build_timeline(&[
+            codex(
+                1,
+                json!({"tool_name": "Bash", "tool_use_id": "call_a", "tool_input": {"command": "x"}}),
+            ),
+            codex(
+                2,
+                json!({"tool_name": "Bash", "tool_use_id": "call_a", "tool_input": {"command": "x"}}),
+            ),
+        ]);
+        let mut evidence = CodexRolloutEvidence::new("s");
+        evidence.outcomes.insert(
+            "call_a".to_string(),
+            outcome(OutcomeStatus::Completed, Some(0)),
+        );
+
+        let attached = attach_observed_outcomes(&mut entries, &evidence);
+
+        assert_eq!(attached, 1);
+        assert!(entries.iter().all(|e| e.observed.is_some()));
     }
 }
