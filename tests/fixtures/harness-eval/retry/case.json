@@ -1,0 +1,77 @@
+{
+  "case": "retry",
+  "provenance": "synthetic",
+  "category": "retry",
+  "description": "Attempt 1 fails and says so; attempt 2, declared with AGENT_WITNESS_RETRY_OF, passes. Ten minutes pass between the attempts.",
+  "task": {
+    "task_id": "he-t05",
+    "spec_revision": "spec/parse.md@r2"
+  },
+  "harness": {
+    "label": "he-harness@1",
+    "features": {
+      "verify_spec_skill": false
+    },
+    "claude_settings": "init-default"
+  },
+  "model": {
+    "label": "synthetic-model",
+    "seed": "not supported by the agent; not recorded"
+  },
+  "environment": {
+    "agent_version": "claude-code@synthetic",
+    "os": "synthetic",
+    "recorder": "agent-witness workspace build"
+  },
+  "sessions": [
+    {
+      "session_id": "he-retry-a1",
+      "agent": "claude-code",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "he-t05",
+        "AGENT_WITNESS_RUN_ID": "he-t05-r1",
+        "AGENT_WITNESS_ATTEMPT": "1",
+        "AGENT_WITNESS_REPOSITORY": "example/he-project",
+        "AGENT_WITNESS_HARNESS": "he-harness@1",
+        "AGENT_WITNESS_AGENT_VERSION": "claude-code@synthetic",
+        "AGENT_WITNESS_MODEL": "synthetic-model",
+        "AGENT_WITNESS_HOST_ALIAS": "eval-host"
+      },
+      "receive_ts": [
+        1700500000000,
+        1700500002000,
+        1700500004000,
+        1700500004300,
+        1700500006300,
+        1700500010100,
+        1700500012100
+      ]
+    },
+    {
+      "session_id": "he-retry-a2",
+      "agent": "claude-code",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "he-t05",
+        "AGENT_WITNESS_RUN_ID": "he-t05-r2",
+        "AGENT_WITNESS_ATTEMPT": "2",
+        "AGENT_WITNESS_REPOSITORY": "example/he-project",
+        "AGENT_WITNESS_HARNESS": "he-harness@1",
+        "AGENT_WITNESS_AGENT_VERSION": "claude-code@synthetic",
+        "AGENT_WITNESS_MODEL": "synthetic-model",
+        "AGENT_WITNESS_HOST_ALIAS": "eval-host",
+        "AGENT_WITNESS_RETRY_OF": "he-t05-r1"
+      },
+      "receive_ts": [
+        1700500600000,
+        1700500602000,
+        1700500604000,
+        1700500604200,
+        1700500606200,
+        1700500606500,
+        1700500608500,
+        1700500612700,
+        1700500614700
+      ]
+    }
+  ]
+}

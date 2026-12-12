@@ -1,0 +1,53 @@
+{
+  "case": "success",
+  "provenance": "synthetic",
+  "category": "success",
+  "description": "One clean run: read, edit, run the spec r2 tests, report.",
+  "task": {
+    "task_id": "he-t01",
+    "spec_revision": "spec/parse.md@r2"
+  },
+  "harness": {
+    "label": "he-harness@1",
+    "features": {
+      "verify_spec_skill": false
+    },
+    "claude_settings": "init-default"
+  },
+  "model": {
+    "label": "synthetic-model",
+    "seed": "not supported by the agent; not recorded"
+  },
+  "environment": {
+    "agent_version": "claude-code@synthetic",
+    "os": "synthetic",
+    "recorder": "agent-witness workspace build"
+  },
+  "sessions": [
+    {
+      "session_id": "he-success",
+      "agent": "claude-code",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "he-t01",
+        "AGENT_WITNESS_RUN_ID": "he-t01-r1",
+        "AGENT_WITNESS_ATTEMPT": "1",
+        "AGENT_WITNESS_REPOSITORY": "example/he-project",
+        "AGENT_WITNESS_HARNESS": "he-harness@1",
+        "AGENT_WITNESS_AGENT_VERSION": "claude-code@synthetic",
+        "AGENT_WITNESS_MODEL": "synthetic-model",
+        "AGENT_WITNESS_HOST_ALIAS": "eval-host"
+      },
+      "receive_ts": [
+        1700100000000,
+        1700100002000,
+        1700100004000,
+        1700100004200,
+        1700100006200,
+        1700100006500,
+        1700100008500,
+        1700100012900,
+        1700100014900
+      ]
+    }
+  ]
+}

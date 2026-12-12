@@ -1,0 +1,23 @@
+{
+  "case": "pair-variant",
+  "provenance": "synthetic",
+  "test_commands": [
+    [
+      "cargo test --test spec_r2",
+      "failed"
+    ],
+    [
+      "cargo test --test spec_r2",
+      "ok"
+    ]
+  ],
+  "failed_test_commands": 1,
+  "test_files_edited": [],
+  "tool_calls_without_result": 0,
+  "wait_signals": 0,
+  "claim_tension_cues": 1,
+  "touched_files": [
+    "src/parse.rs"
+  ],
+  "skill_calls": 1
+}
