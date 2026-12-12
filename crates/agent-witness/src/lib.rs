@@ -17,6 +17,7 @@ pub mod flags;
 pub mod init;
 pub mod inventory;
 pub mod ls;
+pub mod otlp;
 pub mod paths;
 pub mod pick;
 pub mod project;

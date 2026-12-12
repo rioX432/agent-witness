@@ -1,0 +1,1562 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "agent-witness"
+            }
+          },
+          {
+            "key": "aw.otlp.mapping",
+            "value": {
+              "stringValue": "aw-otlp-v1"
+            }
+          },
+          {
+            "key": "aw.content",
+            "value": {
+              "stringValue": "minimized"
+            }
+          },
+          {
+            "key": "aw.allowlist",
+            "value": {
+              "stringValue": "minimal-v1"
+            }
+          },
+          {
+            "key": "aw.time.basis",
+            "value": {
+              "stringValue": "hook_receive_time"
+            }
+          },
+          {
+            "key": "aw.otlp.scope_note",
+            "value": {
+              "stringValue": "Spans are built from recorded hook events only: no model spans, token counts or unrecorded durations. Times are hook receive times. Default exports also leave out file paths, cwd and transcript locations that minimal-v1 keeps. See docs/interop/otel-mapping.md."
+            }
+          },
+          {
+            "key": "aw.session.id",
+            "value": {
+              "stringValue": "otel-nested"
+            }
+          },
+          {
+            "key": "aw.session.ref",
+            "value": {
+              "stringValue": "aw:v1:otel-nested"
+            }
+          },
+          {
+            "key": "aw.agent.name",
+            "value": {
+              "stringValue": "claude-code"
+            }
+          },
+          {
+            "key": "aw.agent.basis",
+            "value": {
+              "stringValue": "configured"
+            }
+          },
+          {
+            "key": "aw.session.skipped_lines",
+            "value": {
+              "intValue": "0"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "agent-witness"
+          },
+          "spans": [
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "3e7df502c664c53e",
+              "name": "aw.session",
+              "kind": 1,
+              "startTimeUnixNano": "1700000000000000000",
+              "endTimeUnixNano": "1700000015000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "session"
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested"
+                  }
+                },
+                {
+                  "key": "aw.events.count",
+                  "value": {
+                    "intValue": "16"
+                  }
+                },
+                {
+                  "key": "aw.span.end_basis",
+                  "value": {
+                    "stringValue": "last_recorded_event"
+                  }
+                },
+                {
+                  "key": "aw.session.end_observed",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ],
+              "events": [
+                {
+                  "timeUnixNano": "1700000000000000000",
+                  "name": "aw.session_start",
+                  "attributes": [
+                    {
+                      "key": "aw.evidence_ref",
+                      "value": {
+                        "stringValue": "aw:v1:otel-nested#raw-0"
+                      }
+                    },
+                    {
+                      "key": "aw.raw_event_ref",
+                      "value": {
+                        "stringValue": "raw-0"
+                      }
+                    },
+                    {
+                      "key": "aw.attribution",
+                      "value": {
+                        "stringValue": "direct"
+                      }
+                    },
+                    {
+                      "key": "aw.confidence",
+                      "value": {
+                        "doubleValue": 1.0
+                      }
+                    },
+                    {
+                      "key": "aw.source",
+                      "value": {
+                        "stringValue": "hooks"
+                      }
+                    },
+                    {
+                      "key": "aw.capture.profile",
+                      "value": {
+                        "stringValue": "minimal-v1"
+                      }
+                    },
+                    {
+                      "key": "aw.hook_event_name",
+                      "value": {
+                        "stringValue": "SessionStart"
+                      }
+                    },
+                    {
+                      "key": "aw.session_start.source",
+                      "value": {
+                        "stringValue": "startup"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "timeUnixNano": "1700000001000000000",
+                  "name": "aw.prompt",
+                  "attributes": [
+                    {
+                      "key": "aw.evidence_ref",
+                      "value": {
+                        "stringValue": "aw:v1:otel-nested#raw-1"
+                      }
+                    },
+                    {
+                      "key": "aw.raw_event_ref",
+                      "value": {
+                        "stringValue": "raw-1"
+                      }
+                    },
+                    {
+                      "key": "aw.attribution",
+                      "value": {
+                        "stringValue": "direct"
+                      }
+                    },
+                    {
+                      "key": "aw.confidence",
+                      "value": {
+                        "doubleValue": 1.0
+                      }
+                    },
+                    {
+                      "key": "aw.source",
+                      "value": {
+                        "stringValue": "hooks"
+                      }
+                    },
+                    {
+                      "key": "aw.capture.profile",
+                      "value": {
+                        "stringValue": "minimal-v1"
+                      }
+                    },
+                    {
+                      "key": "aw.capture.omitted",
+                      "value": {
+                        "arrayValue": {
+                          "values": [
+                            {
+                              "stringValue": "prompt"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "key": "aw.hook_event_name",
+                      "value": {
+                        "stringValue": "UserPromptSubmit"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "timeUnixNano": "1700000015000000000",
+                  "name": "aw.stop",
+                  "attributes": [
+                    {
+                      "key": "aw.evidence_ref",
+                      "value": {
+                        "stringValue": "aw:v1:otel-nested#raw-15"
+                      }
+                    },
+                    {
+                      "key": "aw.raw_event_ref",
+                      "value": {
+                        "stringValue": "raw-15"
+                      }
+                    },
+                    {
+                      "key": "aw.attribution",
+                      "value": {
+                        "stringValue": "direct"
+                      }
+                    },
+                    {
+                      "key": "aw.confidence",
+                      "value": {
+                        "doubleValue": 1.0
+                      }
+                    },
+                    {
+                      "key": "aw.source",
+                      "value": {
+                        "stringValue": "hooks"
+                      }
+                    },
+                    {
+                      "key": "aw.capture.profile",
+                      "value": {
+                        "stringValue": "minimal-v1"
+                      }
+                    },
+                    {
+                      "key": "aw.capture.omitted",
+                      "value": {
+                        "arrayValue": {
+                          "values": [
+                            {
+                              "stringValue": "last_assistant_message"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "key": "aw.hook_event_name",
+                      "value": {
+                        "stringValue": "Stop"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "a33c3b098370dbb0",
+              "parentSpanId": "3e7df502c664c53e",
+              "name": "execute_tool Agent",
+              "kind": 1,
+              "startTimeUnixNano": "1700000002000000000",
+              "endTimeUnixNano": "1700000010000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "execute_tool"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.name",
+                  "value": {
+                    "stringValue": "Agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.id",
+                  "value": {
+                    "stringValue": "toolu_0001"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "tool"
+                  }
+                },
+                {
+                  "key": "aw.outcome",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                },
+                {
+                  "key": "aw.parent.basis",
+                  "value": {
+                    "stringValue": "session_id"
+                  }
+                },
+                {
+                  "key": "aw.span.start_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.end_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.id_from_raw_ref",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-2"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref",
+                  "value": {
+                    "stringValue": "raw-2"
+                  }
+                },
+                {
+                  "key": "aw.attribution",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "tool_input.description"
+                        },
+                        {
+                          "stringValue": "tool_input.prompt"
+                        },
+                        {
+                          "stringValue": "tool_input.subagent_type"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref.end",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-10"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref.end",
+                  "value": {
+                    "stringValue": "raw-10"
+                  }
+                },
+                {
+                  "key": "aw.attribution.end",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence.end",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source.end",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile.end",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted.end",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "tool_response"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "a33c3c098370dd63",
+              "parentSpanId": "3e7df502c664c53e",
+              "name": "invoke_agent Explore",
+              "kind": 1,
+              "startTimeUnixNano": "1700000003000000000",
+              "endTimeUnixNano": "1700000009000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "Explore"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "subagent"
+                  }
+                },
+                {
+                  "key": "aw.agent.id",
+                  "value": {
+                    "stringValue": "agent-0001"
+                  }
+                },
+                {
+                  "key": "aw.outcome",
+                  "value": {
+                    "stringValue": "stopped"
+                  }
+                },
+                {
+                  "key": "aw.parent.basis",
+                  "value": {
+                    "stringValue": "session_id"
+                  }
+                },
+                {
+                  "key": "aw.span.start_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.end_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.id_from_raw_ref",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-3"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref",
+                  "value": {
+                    "stringValue": "raw-3"
+                  }
+                },
+                {
+                  "key": "aw.attribution",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref.end",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-9"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref.end",
+                  "value": {
+                    "stringValue": "raw-9"
+                  }
+                },
+                {
+                  "key": "aw.attribution.end",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence.end",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source.end",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile.end",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted.end",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "last_assistant_message"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "a33c41098370e5e2",
+              "parentSpanId": "a33c3c098370dd63",
+              "name": "execute_tool Bash",
+              "kind": 1,
+              "startTimeUnixNano": "1700000004000000000",
+              "endTimeUnixNano": "1700000005000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "execute_tool"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.name",
+                  "value": {
+                    "stringValue": "Bash"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.id",
+                  "value": {
+                    "stringValue": "toolu_0002"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "Explore"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "tool"
+                  }
+                },
+                {
+                  "key": "aw.agent.id",
+                  "value": {
+                    "stringValue": "agent-0001"
+                  }
+                },
+                {
+                  "key": "aw.outcome",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                },
+                {
+                  "key": "aw.parent.basis",
+                  "value": {
+                    "stringValue": "recorded_agent_id"
+                  }
+                },
+                {
+                  "key": "aw.span.start_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.end_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.id_from_raw_ref",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-4"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref",
+                  "value": {
+                    "stringValue": "raw-4"
+                  }
+                },
+                {
+                  "key": "aw.attribution",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "tool_input.command"
+                        },
+                        {
+                          "stringValue": "tool_input.description"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref.end",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-5"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref.end",
+                  "value": {
+                    "stringValue": "raw-5"
+                  }
+                },
+                {
+                  "key": "aw.attribution.end",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence.end",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source.end",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile.end",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted.end",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "tool_response"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "a33c3f098370e27c",
+              "parentSpanId": "a33c3c098370dd63",
+              "name": "execute_tool Read",
+              "kind": 1,
+              "startTimeUnixNano": "1700000006000000000",
+              "endTimeUnixNano": "1700000006000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "execute_tool"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.name",
+                  "value": {
+                    "stringValue": "Read"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.id",
+                  "value": {
+                    "stringValue": "toolu_0003"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "Explore"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "tool"
+                  }
+                },
+                {
+                  "key": "aw.agent.id",
+                  "value": {
+                    "stringValue": "agent-0001"
+                  }
+                },
+                {
+                  "key": "aw.outcome",
+                  "value": {
+                    "stringValue": "unknown"
+                  }
+                },
+                {
+                  "key": "aw.parent.basis",
+                  "value": {
+                    "stringValue": "recorded_agent_id"
+                  }
+                },
+                {
+                  "key": "aw.span.start_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.end_observed",
+                  "value": {
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "aw.span.id_from_raw_ref",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-6"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref",
+                  "value": {
+                    "stringValue": "raw-6"
+                  }
+                },
+                {
+                  "key": "aw.attribution",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "a33c40098370e42f",
+              "parentSpanId": "a33c3c098370dd63",
+              "name": "execute_tool Bash",
+              "kind": 1,
+              "startTimeUnixNano": "1700000007000000000",
+              "endTimeUnixNano": "1700000008000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "execute_tool"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.name",
+                  "value": {
+                    "stringValue": "Bash"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.id",
+                  "value": {
+                    "stringValue": "toolu_0004"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "Explore"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "tool"
+                  }
+                },
+                {
+                  "key": "aw.agent.id",
+                  "value": {
+                    "stringValue": "agent-0001"
+                  }
+                },
+                {
+                  "key": "aw.outcome",
+                  "value": {
+                    "stringValue": "failed"
+                  }
+                },
+                {
+                  "key": "aw.parent.basis",
+                  "value": {
+                    "stringValue": "recorded_agent_id"
+                  }
+                },
+                {
+                  "key": "aw.span.start_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.end_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.id_from_raw_ref",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "error.type",
+                  "value": {
+                    "stringValue": "_OTHER"
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-7"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref",
+                  "value": {
+                    "stringValue": "raw-7"
+                  }
+                },
+                {
+                  "key": "aw.attribution",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "tool_input.command"
+                        },
+                        {
+                          "stringValue": "tool_input.description"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref.end",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-8"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref.end",
+                  "value": {
+                    "stringValue": "raw-8"
+                  }
+                },
+                {
+                  "key": "aw.attribution.end",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence.end",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source.end",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile.end",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted.end",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "error"
+                        },
+                        {
+                          "stringValue": "tool_input.command"
+                        },
+                        {
+                          "stringValue": "tool_input.description"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "status": {
+                "code": 2
+              }
+            },
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "d03e622a58ce4568",
+              "parentSpanId": "3e7df502c664c53e",
+              "name": "execute_tool Agent",
+              "kind": 1,
+              "startTimeUnixNano": "1700000011000000000",
+              "endTimeUnixNano": "1700000013000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "execute_tool"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.name",
+                  "value": {
+                    "stringValue": "Agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.id",
+                  "value": {
+                    "stringValue": "toolu_0005"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "tool"
+                  }
+                },
+                {
+                  "key": "aw.outcome",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                },
+                {
+                  "key": "aw.parent.basis",
+                  "value": {
+                    "stringValue": "session_id"
+                  }
+                },
+                {
+                  "key": "aw.span.start_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.end_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.id_from_raw_ref",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-11"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref",
+                  "value": {
+                    "stringValue": "raw-11"
+                  }
+                },
+                {
+                  "key": "aw.attribution",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "tool_input.description"
+                        },
+                        {
+                          "stringValue": "tool_input.prompt"
+                        },
+                        {
+                          "stringValue": "tool_input.run_in_background"
+                        },
+                        {
+                          "stringValue": "tool_input.subagent_type"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref.end",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-13"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref.end",
+                  "value": {
+                    "stringValue": "raw-13"
+                  }
+                },
+                {
+                  "key": "aw.attribution.end",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence.end",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source.end",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile.end",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted.end",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "tool_response"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "d03e652a58ce4a81",
+              "parentSpanId": "3e7df502c664c53e",
+              "name": "invoke_agent Plan",
+              "kind": 1,
+              "startTimeUnixNano": "1700000012000000000",
+              "endTimeUnixNano": "1700000012000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "Plan"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "subagent"
+                  }
+                },
+                {
+                  "key": "aw.agent.id",
+                  "value": {
+                    "stringValue": "agent-0002"
+                  }
+                },
+                {
+                  "key": "aw.outcome",
+                  "value": {
+                    "stringValue": "unknown"
+                  }
+                },
+                {
+                  "key": "aw.parent.basis",
+                  "value": {
+                    "stringValue": "session_id"
+                  }
+                },
+                {
+                  "key": "aw.span.start_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.end_observed",
+                  "value": {
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "aw.span.id_from_raw_ref",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-12"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref",
+                  "value": {
+                    "stringValue": "raw-12"
+                  }
+                },
+                {
+                  "key": "aw.attribution",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            },
+            {
+              "traceId": "067a4236a63352c97da748e6d6347c1c",
+              "spanId": "d03e672a58ce4de7",
+              "parentSpanId": "3e7df502c664c53e",
+              "name": "execute_tool Bash",
+              "kind": 1,
+              "startTimeUnixNano": "1700000014000000000",
+              "endTimeUnixNano": "1700000014000000000",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "execute_tool"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.name",
+                  "value": {
+                    "stringValue": "Bash"
+                  }
+                },
+                {
+                  "key": "gen_ai.tool.call.id",
+                  "value": {
+                    "stringValue": "toolu_0006"
+                  }
+                },
+                {
+                  "key": "gen_ai.conversation.id",
+                  "value": {
+                    "stringValue": "otel-nested"
+                  }
+                },
+                {
+                  "key": "aw.span.type",
+                  "value": {
+                    "stringValue": "tool"
+                  }
+                },
+                {
+                  "key": "aw.outcome",
+                  "value": {
+                    "stringValue": "unknown"
+                  }
+                },
+                {
+                  "key": "aw.parent.basis",
+                  "value": {
+                    "stringValue": "session_id"
+                  }
+                },
+                {
+                  "key": "aw.span.start_observed",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.span.end_observed",
+                  "value": {
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "aw.span.id_from_raw_ref",
+                  "value": {
+                    "boolValue": true
+                  }
+                },
+                {
+                  "key": "aw.evidence_ref",
+                  "value": {
+                    "stringValue": "aw:v1:otel-nested#raw-14"
+                  }
+                },
+                {
+                  "key": "aw.raw_event_ref",
+                  "value": {
+                    "stringValue": "raw-14"
+                  }
+                },
+                {
+                  "key": "aw.attribution",
+                  "value": {
+                    "stringValue": "direct"
+                  }
+                },
+                {
+                  "key": "aw.confidence",
+                  "value": {
+                    "doubleValue": 1.0
+                  }
+                },
+                {
+                  "key": "aw.source",
+                  "value": {
+                    "stringValue": "hooks"
+                  }
+                },
+                {
+                  "key": "aw.capture.profile",
+                  "value": {
+                    "stringValue": "minimal-v1"
+                  }
+                },
+                {
+                  "key": "aw.capture.omitted",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "tool_input.command"
+                        },
+                        {
+                          "stringValue": "tool_input.description"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "status": {
+                "code": 0
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

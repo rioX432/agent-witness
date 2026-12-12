@@ -11,8 +11,8 @@ use agent_witness::report::{self, JsonExporter, MarkdownExporter, SessionExporte
 use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
 use agent_witness::{
-    capture, citations, digest, emit, export, inventory, ls, paths, pick, prune, summary, top, tui,
-    watch,
+    capture, citations, digest, emit, export, inventory, ls, otlp, paths, pick, prune, summary,
+    top, tui, watch,
 };
 use agent_witness_core::{
     collect_summaries, resolve, AgentIdentity, AgentName, CaptureProfile, Clock, SessionStore,
@@ -84,7 +84,8 @@ enum Command {
     Prune(PruneArgs),
     /// Print one session as JSON for sharing. Content-minimized by default
     /// (metadata allowlist); --full opts in to everything recorded. Writes to
-    /// stdout only; nothing is uploaded.
+    /// stdout only; nothing is uploaded. `--format otlp-json` prints an
+    /// OpenTelemetry traces document (one OTLP/JSON line) instead.
     Export(ExportArgs),
 }
 
@@ -146,6 +147,17 @@ struct ExportArgs {
     /// final messages and secrets; inspect before sharing.
     #[arg(long)]
     full: bool,
+    /// Output format: `json` (the agent-witness export document) or
+    /// `otlp-json` (one OTLP/JSON `TracesData` line, OTLP file-exporter
+    /// format: session, tool and recorded subagent spans; no model spans).
+    #[arg(long, value_enum, default_value_t = ExportFormat::Json)]
+    format: ExportFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum ExportFormat {
+    Json,
+    OtlpJson,
 }
 
 /// Arguments for `agent-witness check-citations`.
@@ -556,14 +568,21 @@ async fn main() -> Result<()> {
             let paths = paths::resolve()?;
             let store = SessionStore::new(&paths.sessions_root);
             let session = resolve_session(&store, args.session.as_deref())?;
-            let export = export::build_export(&store, &session, args.full)?;
+            let rendered = match args.format {
+                ExportFormat::Json => {
+                    export::to_json(&export::build_export(&store, &session, args.full)?)?
+                }
+                ExportFormat::OtlpJson => {
+                    otlp::to_otlp_json_line(&otlp::build_otlp_export(&store, &session, args.full)?)?
+                }
+            };
             if args.full {
                 eprintln!(
                     "agent-witness: --full export includes everything recorded; \
                      inspect it before sharing"
                 );
             }
-            print!("{}", export::to_json(&export)?);
+            print!("{rendered}");
         }
     }
 

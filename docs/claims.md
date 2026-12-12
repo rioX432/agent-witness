@@ -105,6 +105,20 @@ live session; real, version-pinned captures are tracked in #97.
 | `export` is minimized to the same allowlist by default, whatever profile recorded the session; `--full` is an explicit opt-in. Nothing is uploaded. | tested: `crates/agent-witness/tests/privacy_pipeline.rs::default_export_is_minimized_even_for_a_full_capture_and_full_is_opt_in` | Same allowlist boundary as `minimal`. |
 | A report of a minimized session shows omissions, not content or silence. | tested: `crates/agent-witness/tests/privacy_pipeline.rs::report_of_a_minimal_session_shows_omissions_not_canaries` | `report` itself is not minimized: for a `full` session it shows commands, prompts and the final message. Use `export` to share minimized data. |
 
+## OpenTelemetry export
+
+Experimental (mapping `aw-otlp-v1`, [ADR-0011](adr/0011-otel-interop-export-first.md), [mapping](interop/otel-mapping.md)). Tested against the synthetic `otel-nested` fixture and synthetic canary payloads only.
+
+| Claim | Evidence level | Boundary |
+|---|---|---|
+| The OTLP export (`export --format otlp-json`) writes one OTLP/JSON line to stdout and sends nothing. | structural: `crates/agent-witness/src/otlp.rs`; tested: `crates/agent-witness/tests/otlp_export.rs::cli_writes_one_otlp_line_and_stays_minimized_by_default` | Shape follows the OTLP/JSON rules as read on 2026-12-12; no collector was run in tests. |
+| The default OTLP export carries no prompt, tool input, command, path, tool output, error text or final message; `--full` is an explicit opt-in. | tested: `crates/agent-witness/tests/otlp_export.rs::canaries_never_reach_the_default_otlp_export_but_full_is_opt_in`, `crates/agent-witness/tests/otlp_export.rs::default_export_carries_no_fixture_content` | Ids, tool names and worker types are kept and can be sensitive. Same best-effort boundary as `minimal`. |
+| A tool span is nested under a worker only when its hook carried that worker's `agent_id`; the `Agent` call that started a worker is not linked to it. | tested: `crates/agent-witness/tests/otlp_export.rs::worker_tools_nest_under_their_recorded_subagent_and_the_rest_under_the_session` | Nested workers appear flat under the session: the hooks do not say which worker started another. |
+| An unobserved result stays `UNSET` with `aw.outcome=unknown` and no invented duration; only a reported failure is `ERROR`; no model spans or token counts are emitted. | tested: `crates/agent-witness/tests/otlp_export.rs::unobserved_outcomes_stay_unset_and_unknown_and_failures_are_errors`, `crates/agent-witness/tests/otlp_export.rs::no_model_spans_tokens_or_unrecorded_attributes_are_emitted` | Span times are hook receive times, not execution times. |
+| Re-exporting gives the same trace and span ids, and a span keeps its id when later events arrive, so duplicates can be dropped by `(traceId, spanId)`. | tested: `crates/agent-witness/tests/otlp_export.rs::re_export_is_byte_identical_and_ids_are_unique`, `crates/agent-witness/tests/otlp_export.rs::ids_survive_appended_events_so_consumers_can_dedup`, `crates/agent-witness/src/otlp.rs::fnv_matches_published_test_vectors` | FNV ids are deterministic, not random or secret. Two stores with the same session id produce the same trace id. |
+| Every recorded event is cited exactly once in the export, with its `aw:v1:` reference and attribution. | tested: `crates/agent-witness/tests/otlp_export.rs::every_recorded_event_is_cited_exactly_once` | Content is dropped by default; events are not. Generic OTel tools ignore `aw.attribution`. |
+| No Agent Trace records are emitted. | limit | The record has referenced paths but no line ranges or revisions; see the gap matrix in the mapping doc. |
+
 ## Limits
 
 | Claim | Evidence level | Boundary |
@@ -113,7 +127,7 @@ live session; real, version-pinned captures are tracked in #97.
 | No coverage guarantee. | limit | Side effects inside `Bash("script.sh")` and anything a hook does not report are never seen. Missing evidence stays missing. |
 | Records are not tamper-proof. | limit | Any process running as the same user can edit or delete the store. Append-only JSONL is not a signature. |
 | Minimization is not a guarantee. | limit | The `minimal` profile and the default export keep allowlisted metadata, which can itself be sensitive. Under `full`, nothing but signal text is removed. Threat model: [ADR-0007](adr/0007-capture-profiles-retention-export.md). |
-| Synthetic fixtures are labelled as synthetic. | tested: `crates/witness-core/tests/fixtures_lint.rs::failure_hook_fixture_is_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::subagent_fixtures_are_explicitly_synthetic_and_doc_derived` | Labels are checked for the scenarios those tests name. |
+| Synthetic fixtures are labelled as synthetic. | tested: `crates/witness-core/tests/fixtures_lint.rs::failure_hook_fixture_is_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::subagent_fixtures_are_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::otel_fixture_is_explicitly_synthetic_and_doc_derived` | Labels are checked for the scenarios those tests name. |
 
 ## Data inventory
 
@@ -142,4 +156,4 @@ default.
 
 - Real, version-pinned hook captures and compatibility tests: #97.
 - Session identity and evidence manifest: #99, #100.
-- Interoperable export: #101.
+- Production OpenTelemetry exporters, native OTel import and Agent Trace export: no-go for now (ADR-0011, #101).
