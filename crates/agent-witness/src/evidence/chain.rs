@@ -133,7 +133,12 @@ pub struct ChainCheck {
 /// Recompute the chain over `records` and compare it with `stored`.
 pub fn check_chain(stored: &Chain, records: &[Anchored]) -> ChainCheck {
     let fresh = build_chain(records);
-    let scheme_ok = stored.scheme == CHAIN_SCHEME && stored.algorithm == ALGORITHM;
+    // The scheme labels and the threat-model sentence are not anchored records,
+    // so they must equal this build's constants: rewritten trust text is
+    // `modified`, not `intact`.
+    let scheme_ok = stored.scheme == CHAIN_SCHEME
+        && stored.algorithm == ALGORITHM
+        && stored.threat_model == THREAT_MODEL;
     let first_mismatch = stored
         .entries
         .iter()
@@ -224,6 +229,14 @@ mod tests {
         let removed = records()[..1].to_vec();
         let check = check_chain(&stored, &removed);
         assert_eq!((check.status, check.first_mismatch), ("modified", Some(1)));
+    }
+
+    #[test]
+    fn a_rewritten_threat_model_is_modified() {
+        let mut stored = build_chain(&records());
+        stored.threat_model = "Detects everything. Signed.".into();
+        let check = check_chain(&stored, &records());
+        assert_eq!((check.status, check.first_mismatch), ("modified", None));
     }
 
     #[test]

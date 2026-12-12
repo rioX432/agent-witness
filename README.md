@@ -487,9 +487,9 @@ that revision.
 
 ```bash
 agent-witness evidence task:task-0001 --criteria criteria.json \
-    --attestations ci.jsonl --artifact target/report.txt          # Markdown
-agent-witness evidence <session> --json > bundle.json             # same data
-agent-witness evidence revision --json                            # fingerprint of this working tree
+    --attestations ci.jsonl --artifact target/report.txt --repo . # Markdown
+agent-witness evidence <session> --repo . --json > bundle.json    # same data
+agent-witness evidence revision --repo . --json                   # fingerprint of this working tree
 
 # A verifier or CI appends a typed result for the exact revision it checked:
 agent-witness evidence attest --check unit --result passed \
@@ -515,12 +515,20 @@ Criteria are never inferred. Each check gets one status: `matching`,
 - Claims are the agent's final messages, kept by reference and digest; their
   `aw:v1:` citations are checked like `check-citations`.
 
+Git runs only in the directory you pass as `--repo`, never in a directory taken
+from the record (such as a session's cwd). It runs with that repository's own
+configuration, exactly as when you run git there, and some of that
+configuration can execute commands (clean filters, for example), so name only a
+repository you trust. Without `--repo`, no git process starts and the revision
+is `unavailable` (`repo_not_specified`), so no attestation can be `matching`;
+the sessions' recorded cwd is printed on stderr as a hint only.
+
 The default bundle holds ids, references, statuses, times, counts and digests:
 no prompt, command text, command output, final-message text or artifact
 content (`--full` adds the final message only). Every section is anchored in an
 unsigned hash chain (`aw-chain-v0`). `evidence verify` checks offline that the
-chain is intact, that recorded reference statuses and events prefixes still
-hold and, with `--root`, that artifacts still have their digests. Exit `0`:
+chain is intact, that the notice and threat-model text are unchanged, that
+recorded reference statuses and events prefixes still hold and, with `--root`, that artifacts still have their digests. Exit `0`:
 consistent; `1`: inconsistent; `2`: could not run. The chain detects a changed
 bundle and, against a head published elsewhere, a regenerated one; it does not
 detect omitted actions or tampering by a process running as you. Nothing is

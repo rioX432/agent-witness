@@ -44,7 +44,7 @@ agent-witness evidence attest --check ID --result passed|failed|error|skipped
                        --source-kind ci|verifier|harness|human --source-id LABEL
                        (--git-commit SHA | --git-tree SHA | --worktree-digest D | --repo DIR)...
                        [--ts RFC3339] [--ref AW_REF]...
-agent-witness evidence revision [--repo DIR] [--json]
+agent-witness evidence revision --repo DIR [--json]
 agent-witness evidence verify <BUNDLE> [--root DIR] [--expect-head DIGEST] [--json]
 ```
 
@@ -64,7 +64,7 @@ when something is not, 2 when it cannot run (same contract as
 | **declared** | The user's criteria file (`agent-witness.criteria.v0`); the agent's final message | `--criteria FILE`; the last root `Stop` hook | Nothing. Recorded as stated. Criteria and check ids are never inferred. |
 | **observed** | Hook events in the selected sessions; Codex rollout exit codes | The store | What the hook or rollout reported, at the position it was recorded. Never a revision. |
 | **attested** | Typed records from a verifier, CI, harness or person (`agent-witness.attestation.v0`) | `--attestations FILE`, chosen by the user | What the record states. The source identity is declared by whoever wrote the record and is not authenticated. |
-| **observed at bundle time** | The repository's working tree, read through `git` | `--repo DIR`, else the sessions' recorded cwd when they all agree | The revision the bundle describes. |
+| **observed at bundle time** | The repository's working tree, read through `git` | `--repo DIR` only; without it git is not run and the revision is `unavailable` (`repo_not_specified`) | The revision the bundle describes. |
 
 Criteria file (`deny_unknown_fields`; ids follow the ADR-0010 identifier rule;
 no free-text fields):
@@ -100,16 +100,27 @@ executed, and no command runs because a manifest names it.
 
 ### 3. Revision fingerprint (`aw-worktree-v0`)
 
-Read at bundle time with fixed argument lists, in the declared directory only:
+Read at bundle time with fixed argument lists, only in the directory the user
+names with `--repo`:
 `git rev-parse --show-toplevel`, `rev-parse --verify -q HEAD` and
 `HEAD^{tree}`, `--no-optional-locks status --porcelain=v1 -z
 --untracked-files=all`, and `ls-files -z --cached --others --exclude-standard`.
 Every call passes `-c core.fsmonitor=false`; `GIT_DIR`, `GIT_WORK_TREE`,
 `GIT_INDEX_FILE` and related variables are removed from the child environment
 so the declared directory is the one read. `--no-optional-locks` keeps
-`status` from rewriting the index. Git still applies the repository's own
-configuration (for example clean filters) exactly as when the user runs
-`git status` there.
+`status` from rewriting the index. Git still applies the chosen repository's
+own configuration exactly as when the user runs `git status` there, and some of
+it executes commands: a clean filter (`filter.<name>.clean`) runs while
+`status` compares files, for example. That cannot be neutralised generically
+(filter names are arbitrary, and other drivers exist), so the rule is about the
+directory instead: git runs only in a directory the user names. A recorded cwd
+is store data the user did not choose, so it is never used; without `--repo`
+the revision is `unavailable` with reason `repo_not_specified` and no git
+process starts. The recorded cwd, when the sessions share one, is printed on
+stderr as a hint and never written into the bundle, which keeps absolute paths
+out of the default output. `evidence revision` also requires `--repo` (use
+`--repo .`). Only pass a repository whose configuration you would trust when
+running git there yourself.
 
 The fingerprint records `head`, `head_tree`, `dirty` and the counts of
 modified, deleted and untracked paths, and `worktree_digest`: SHA-256 over
@@ -119,7 +130,7 @@ modified, deleted and untracked paths, and `worktree_digest`: SHA-256 over
 (tracked but missing), `g` (directory, such as a submodule) or `u`
 (unreadable, also counted). Ignored files are not part of it, which is why
 build outputs are declared as artifacts instead. When git is missing, the
-directory is not a repository, or no directory can be chosen, the revision is
+directory is not a repository, or no `--repo` was given, the revision is
 `unavailable` with a reason, and no attestation can match.
 
 ### 4. Statuses
@@ -168,7 +179,9 @@ correct.
   the anchored prefix is detectable.
 - Artifacts (`--artifact`, or `artifacts` in the criteria file) are relative
   paths under the repository; the bundle keeps size and SHA-256, never
-  content. Absolute paths and `..` are refused.
+  content. Absolute paths and `..` are refused, and every path component
+  below the repository root is checked without following links: a symlinked
+  file or directory part makes the artifact `symlink`, never hashed.
 
 ### 6. Hash chain spike (`aw-chain-v0`) and threat model
 
@@ -196,10 +209,14 @@ dependency beyond SHA-256.
 
 `evidence verify` reads the bundle, the local store and, with `--root`, the
 artifact files. It never runs git or any command and makes no network request.
-It checks, and reports per item: the chain recomputes; every reference still
-has the status recorded in the bundle (re-checked with the #79 checker); every
+It checks, and reports per item: the chain recomputes, and its scheme labels
+and `threat_model` equal this build's constants (they are not anchored records,
+so a rewrite marks the chain `modified`); the bundle's `notice` equals this
+build's text for its anchored `content` label; every reference still has the
+status recorded in the bundle (re-checked with the #79 checker); every
 `events_prefix` still hashes the same; every claim's message still hashes the
-same; every artifact still hashes the same (`not_checked` without `--root`).
+same (`not_checked` for a claim without a `claim_ref`); every artifact still
+hashes the same (`not_checked` without `--root`).
 It does not recompute or judge `matching` / `mismatch` statuses.
 
 ### 8. Privacy
@@ -220,7 +237,7 @@ uploaded.
 | Exact command match, after trimming | Anything looser is a guess | A new `match` field in a later criteria version |
 | Staleness only from a recorded edit in the same session | Cross-session time order says nothing about a shared tree | Change `observed_status` |
 | Commit/tree never match a dirty tree | Uncommitted changes are not in the commit | `bind_attestation` |
-| Repository from `--repo`, else the sessions' common cwd | The user names the tree; a guess across differing cwds is refused | `choose_repo` |
+| Repository only from `--repo`; never the sessions' recorded cwd | Git applies the repository's own configuration (clean filters can run commands), so it runs only where the user chose | `read_revision` |
 | Attestations read from user-chosen files, never from the store | The user decides which source to trust; the store stays hook-only | Add a sidecar later |
 | Text omitted unless `--full` | ADR-0007 minimization | `--full` |
 | Chain over records in one bundle, unsigned | Spike; no key management | Add a signature over `head` later |

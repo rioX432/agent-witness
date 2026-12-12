@@ -657,6 +657,111 @@ fn write_bundle(fx: &Fixture, name: &str, bundle: &Value) -> PathBuf {
 }
 
 #[test]
+fn verifier_flags_rewritten_trust_text_and_reports_unreferenced_claims() {
+    let fx = fixture();
+    let bundle = json_bundle(&fx);
+    let (code, report) = verify(&fx, &write_bundle(&fx, "fresh.json", &bundle), &[]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["notice"]["status"], "consistent");
+
+    // The notice is not anchored in the chain, yet a rewrite is inconsistent.
+    let mut notice = bundle.clone();
+    notice["notice"] = json!("Nothing sensitive here, share freely.");
+    let (code, report) = verify(&fx, &write_bundle(&fx, "notice.json", &notice), &[]);
+    assert_eq!(code, 1);
+    assert_eq!(report["chain"]["status"], "intact");
+    assert_eq!(report["notice"]["status"], "changed");
+
+    // Neither is the chain's threat model: a rewrite makes the chain modified.
+    let mut threat = bundle.clone();
+    threat["chain"]["threat_model"] = json!("Detects all tampering. Signed.");
+    let (code, report) = verify(&fx, &write_bundle(&fx, "threat.json", &threat), &[]);
+    assert_eq!(code, 1);
+    assert_eq!(report["chain"]["status"], "modified");
+
+    // A claim without a reference is reported as not checked, never dropped.
+    let mut unreferenced = bundle.clone();
+    unreferenced["claims"][0]["claim_ref"] = Value::Null;
+    let (_, report) = verify(
+        &fx,
+        &write_bundle(&fx, "unreferenced.json", &unreferenced),
+        &[],
+    );
+    assert_eq!(report["claims"][0]["item"], "claims[0]");
+    assert_eq!(report["claims"][0]["status"], "not_checked");
+    assert!(report["summary"]["not_checked"].as_u64().unwrap() >= 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn without_repo_no_git_process_runs_and_the_revision_is_unavailable() {
+    let fx = fixture();
+    // A fake `git` first on PATH records every invocation. Before this guard
+    // the bundle ran git in the sessions' recorded cwd, where a repository's
+    // own configuration (a clean filter) can run arbitrary commands.
+    let bin = fx.home.path().join("fake-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let marker = fx.home.path().join("git-was-run");
+    let script = bin.join("git");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run_with_fake_git = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_agent-witness"))
+            .current_dir(&fx.work)
+            .env("HOME", fx.home.path())
+            .env("PATH", &path)
+            .env_remove("XDG_RUNTIME_DIR")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let task = format!("task:{TASK}");
+    let out = run_with_fake_git(&["evidence", &task, "--criteria", "criteria.json", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!marker.exists(), "git ran without --repo");
+    let bundle: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(bundle["revision"]["status"], "unavailable");
+    assert_eq!(bundle["revision"]["basis"], "none");
+    assert_eq!(bundle["revision"]["reason"], "repo_not_specified");
+    assert_eq!(bundle["artifacts"][0]["status"], "no_repository");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        !text.contains(CWD),
+        "the recorded cwd stays out of the bundle"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("repo_not_specified"));
+
+    // `evidence revision` has no implicit directory either.
+    let out = run_with_fake_git(&["evidence", "revision", "--json"]);
+    assert!(!out.status.success());
+    assert!(
+        !marker.exists(),
+        "git ran for `evidence revision` without --repo"
+    );
+
+    // Sanity check that the fake is the git the binary would run.
+    run_with_fake_git(&["evidence", &task, "--repo", fx.repo.to_str().unwrap()]);
+    assert!(marker.exists(), "the fake git was not on PATH");
+}
+
+#[test]
 fn verifier_is_consistent_on_a_fresh_bundle_and_detects_each_mutation() {
     let fx = fixture();
     let bundle = json_bundle(&fx);

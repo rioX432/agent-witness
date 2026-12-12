@@ -1,13 +1,17 @@
 //! The working-tree fingerprint an evidence bundle describes (`aw-worktree-v0`,
 //! ADR-0012 §3).
 //!
-//! Git is run as a subprocess with fixed argument lists, in the declared
-//! directory only, and never with arguments taken from a manifest, an
-//! attestation or a recorded event. `core.fsmonitor` is disabled,
+//! Git is run as a subprocess with fixed argument lists, only in the directory
+//! the user passed as `--repo`, and never in a directory or with arguments
+//! taken from a manifest, an attestation or a recorded event (a recorded cwd
+//! is store data the user did not choose). `core.fsmonitor` is disabled,
 //! `--no-optional-locks` keeps `status` from rewriting the index, and the
 //! variables that would redirect git to another repository are removed from
-//! the child environment. Git still applies the repository's own
-//! configuration, exactly as when the user runs `git status` there.
+//! the child environment. Git still applies the chosen repository's own
+//! configuration (clean filters, for example, which can run commands),
+//! exactly as when the user runs `git status` there; that cannot be
+//! neutralised generically, which is why the directory must be the user's
+//! explicit choice.
 //!
 //! The digest itself is computed here by reading the listed files; nothing is
 //! written into the repository (no `git write-tree`, no temporary index).
@@ -45,9 +49,7 @@ const EXEC_BITS: u32 = 0o111;
 pub enum RevisionBasis {
     /// `--repo` on the command line.
     RepoFlag,
-    /// The recorded cwd shared by every selected session.
-    SessionCwd,
-    /// No directory could be chosen.
+    /// No directory was named; git was not run.
     None,
 }
 
@@ -115,6 +117,9 @@ impl Revision {
 }
 
 const OBSERVED_AT: &str = "bundle_build";
+/// Reason code when no `--repo` was given: git is never run in a directory
+/// the user did not name, such as a recorded cwd.
+pub const REASON_REPO_NOT_SPECIFIED: &str = "repo_not_specified";
 
 /// The repository's top-level directory, or a reason code.
 pub fn toplevel(dir: &Path) -> Result<PathBuf, &'static str> {

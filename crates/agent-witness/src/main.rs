@@ -124,8 +124,10 @@ struct EvidenceArgs {
     /// it is executed. Its source identity is declared, not authenticated.
     #[arg(long = "attestations", value_name = "FILE")]
     attestations: Vec<std::path::PathBuf>,
-    /// Repository directory whose working tree the bundle describes. Default:
-    /// the recorded cwd shared by every selected session.
+    /// Repository directory whose working tree the bundle describes. Git runs
+    /// only here, with this repository's own configuration (as when you run
+    /// git there). Without it git is not run and the revision is unavailable
+    /// (`repo_not_specified`); a recorded cwd is never used.
     #[arg(long, value_name = "DIR")]
     repo: Option<std::path::PathBuf>,
     /// Artifact path relative to the repository, hashed (never included).
@@ -209,9 +211,10 @@ enum AttestSourceArg {
 /// Arguments for `agent-witness evidence revision`.
 #[derive(Debug, Args)]
 struct RevisionArgs {
-    /// Repository directory (default: the current directory).
+    /// Repository directory (required; use `--repo .` for this one). Git runs
+    /// only here, with this repository's own configuration.
     #[arg(long, value_name = "DIR")]
-    repo: Option<std::path::PathBuf>,
+    repo: std::path::PathBuf,
     /// Emit JSON instead of text.
     #[arg(long)]
     json: bool,
@@ -964,12 +967,7 @@ fn run_evidence(args: &EvidenceArgs) -> Result<()> {
     match &args.command {
         Some(EvidenceCommand::Attest(attest)) => run_evidence_attest(attest),
         Some(EvidenceCommand::Revision(rev)) => {
-            let dir = match &rev.repo {
-                Some(dir) => dir.clone(),
-                None => std::env::current_dir()?,
-            };
-            let revision =
-                evidence::revision::fingerprint(&dir, evidence::revision::RevisionBasis::RepoFlag);
+            let revision = evidence::read_revision(Some(&rev.repo));
             if rev.json {
                 println!("{}", serde_json::to_string_pretty(&revision)?);
             } else if let Some(digest) = &revision.worktree_digest {
@@ -1037,12 +1035,19 @@ fn run_evidence_manifest(args: &EvidenceArgs) -> Result<()> {
         attestation_files.push(evidence::input::AttestationFile { label, bytes });
     }
     let selection = evidence::select(&store, &target)?;
-    let (dir, basis) = evidence::choose_repo(args.repo.as_deref(), &selection);
-    let revision = match &dir {
-        Some(dir) => evidence::revision::fingerprint(dir, basis),
-        None => evidence::revision::Revision::unavailable(basis, "no_repository_directory"),
-    };
-    let artifact_root = dir
+    // Git runs only in the directory the user names; never in a recorded cwd.
+    let revision = evidence::read_revision(args.repo.as_deref());
+    if args.repo.is_none() {
+        let hint = evidence::recorded_cwd_hint(&selection)
+            .map(|cwd| format!(" (the sessions' recorded cwd is {cwd})"))
+            .unwrap_or_default();
+        eprintln!(
+            "agent-witness: no --repo given, so git was not run and the revision is unavailable              ({}); pass --repo <dir> to read the working tree you trust{hint}",
+            evidence::revision::REASON_REPO_NOT_SPECIFIED
+        );
+    }
+    let artifact_root = args
+        .repo
         .as_deref()
         .filter(|_| revision.is_observed())
         .and_then(|d| evidence::revision::toplevel(d).ok());

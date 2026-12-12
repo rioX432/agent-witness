@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::chain::{check_chain, digest_label, Chain, ChainCheck};
-use super::{anchored_records, final_message_of, hash_artifact, recheck, BUNDLE_SCHEMA};
+use super::{
+    anchored_records, final_message_of, hash_artifact, notice_for, recheck, BUNDLE_SCHEMA,
+};
 
 /// Version of the verify output shape.
 pub const VERIFY_OUTPUT_VERSION: u32 = 1;
@@ -72,6 +74,9 @@ pub struct VerifyReport {
     pub bundle_schema: String,
     pub chain: ChainCheck,
     pub checkpoint: Option<Checkpoint>,
+    /// The bundle's `notice` (not anchored) compared with this build's text
+    /// for its `content` label: `consistent`, `changed` or `unknown_content`.
+    pub notice: ItemCheck,
     pub references: Vec<RefCheck>,
     pub sessions: Vec<ItemCheck>,
     pub claims: Vec<ItemCheck>,
@@ -159,12 +164,16 @@ pub fn verify(
         },
     });
 
+    let notice = check_notice(&bundle);
     let references = check_references(store, &list::<RefEntry>(&bundle, "references")?)?;
     let sessions = check_sessions(store, &list::<SessionEntry>(&bundle, "sessions")?)?;
     let claims = check_claims(store, &list::<ClaimEntry>(&bundle, "claims")?)?;
     let artifacts = check_artifacts(root, &list::<ArtifactEntry>(&bundle, "artifacts")?);
 
-    let items = sessions.iter().chain(&claims).chain(&artifacts);
+    let items = std::iter::once(&notice)
+        .chain(&sessions)
+        .chain(&claims)
+        .chain(&artifacts);
     let mut summary = VerifySummary {
         checked: 1 + references.len(),
         inconsistent: usize::from(chain_check.status != "intact")
@@ -188,6 +197,7 @@ pub fn verify(
         bundle_schema: schema.to_string(),
         chain: chain_check,
         checkpoint,
+        notice,
         references,
         sessions,
         claims,
@@ -195,6 +205,26 @@ pub fn verify(
         summary,
         scope: SCOPE,
     })
+}
+
+/// The `notice` must be exactly the text this build writes for the bundle's
+/// (anchored) `content` label, so a rewritten privacy notice is inconsistent.
+fn check_notice(bundle: &Value) -> ItemCheck {
+    let content = bundle
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let recorded = bundle.get("notice").and_then(Value::as_str);
+    let status = match notice_for(content) {
+        None => "unknown_content",
+        Some(expected) if recorded == Some(expected) => "consistent",
+        Some(_) => "changed",
+    };
+    ItemCheck {
+        item: "notice".to_string(),
+        status,
+        consistent: status == "consistent",
+    }
 }
 
 fn check_references(store: &SessionStore, entries: &[RefEntry]) -> Result<Vec<RefCheck>> {
@@ -250,8 +280,15 @@ fn check_sessions(store: &SessionStore, entries: &[SessionEntry]) -> Result<Vec<
 fn check_claims(store: &SessionStore, entries: &[ClaimEntry]) -> Result<Vec<ItemCheck>> {
     let mut cache: BTreeMap<String, Option<agent_witness_core::SessionRead>> = BTreeMap::new();
     let mut out = Vec::new();
-    for e in entries {
+    for (index, e) in entries.iter().enumerate() {
         let Some(reference) = &e.claim_ref else {
+            // No reference to look the message up by: say so instead of
+            // silently dropping the claim from the report.
+            out.push(ItemCheck {
+                item: format!("claims[{index}]"),
+                status: "not_checked",
+                consistent: false,
+            });
             continue;
         };
         let parsed = reference
@@ -334,6 +371,9 @@ pub fn to_text(report: &VerifyReport) -> String {
     ));
     if let Some(cp) = &report.checkpoint {
         out.push_str(&format!("  checkpoint   {}\n", cp.status));
+    }
+    if !report.notice.consistent {
+        out.push_str(&format!("  notice       {}\n", report.notice.status));
     }
     for r in report.references.iter().filter(|r| !r.consistent) {
         out.push_str(&format!(

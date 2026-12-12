@@ -61,6 +61,17 @@ const NOTICE_MINIMIZED: &str = "Ids, references, statuses, times, counts and dig
      artifact paths, check ids and attestation source labels are kept and can be sensitive.";
 const NOTICE_FULL: &str = "Includes each session's final message text (--full). Inspect it \
      before sharing.";
+/// The notice a bundle with this `content` label carries; `None` for an
+/// unknown label. The notice is not anchored in the chain, so `verify`
+/// requires it to equal this constant.
+pub fn notice_for(content: &str) -> Option<&'static str> {
+    match content {
+        CONTENT_MINIMIZED => Some(NOTICE_MINIMIZED),
+        CONTENT_FULL => Some(NOTICE_FULL),
+        _ => None,
+    }
+}
+
 /// The sentence every bundle and rendering carries.
 pub const SCOPE: &str = "Experimental (ADR-0012). Statuses say whether evidence exists for \
      this revision and where it came from, never whether the change is correct. Observed runs \
@@ -278,8 +289,8 @@ pub struct ArtifactEvidence {
     pub path: String,
     /// `flag` (`--artifact`) or `criteria_file`.
     pub source: &'static str,
-    /// `present`, `missing`, `not_a_file`, `outside_repository`, `unreadable`
-    /// or `no_repository`.
+    /// `present`, `missing`, `not_a_file`, `symlink` (any path component),
+    /// `outside_repository`, `unreadable` or `no_repository`.
     pub status: &'static str,
     pub size: Option<u64>,
     pub sha256: Option<String>,
@@ -461,12 +472,22 @@ fn first_ts(session: &SelectedSession) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
-/// The repository directory: `--repo`, else the recorded cwd every selected
-/// session shares. Differing or missing cwds choose nothing.
-pub fn choose_repo(flag: Option<&Path>, selection: &Selection) -> (Option<PathBuf>, RevisionBasis) {
-    if let Some(dir) = flag {
-        return (Some(dir.to_path_buf()), RevisionBasis::RepoFlag);
+/// The revision a bundle describes: read from git only in the directory the
+/// user named with `--repo`. Without it git is not run at all (a recorded cwd
+/// is store data, and git applies the repository's own configuration, such as
+/// clean filters, which can run commands) and the revision is `unavailable`
+/// with [`revision::REASON_REPO_NOT_SPECIFIED`].
+pub fn read_revision(repo: Option<&Path>) -> Revision {
+    match repo {
+        Some(dir) => revision::fingerprint(dir, RevisionBasis::RepoFlag),
+        None => Revision::unavailable(RevisionBasis::None, revision::REASON_REPO_NOT_SPECIFIED),
     }
+}
+
+/// The recorded cwd every selected session shares, for a hint on stderr only.
+/// Never run git in it and never put it in the bundle: it is store data the
+/// user did not choose, and an absolute path.
+pub fn recorded_cwd_hint(selection: &Selection) -> Option<String> {
     let cwds: BTreeSet<Option<&str>> = selection
         .sessions
         .iter()
@@ -479,8 +500,8 @@ pub fn choose_repo(flag: Option<&Path>, selection: &Selection) -> (Option<PathBu
         })
         .collect();
     match cwds.into_iter().collect::<Vec<_>>().as_slice() {
-        [Some(cwd)] => (Some(PathBuf::from(cwd)), RevisionBasis::SessionCwd),
-        _ => (None, RevisionBasis::None),
+        [Some(cwd)] => Some((*cwd).to_string()),
+        _ => None,
     }
 }
 
@@ -1121,17 +1142,32 @@ fn artifacts(options: &BuildOptions) -> Vec<ArtifactEvidence> {
     out
 }
 
-/// Hash `root/path` without following a symlink or leaving `root`.
+/// Hash `root/path` without following a symlink or leaving `root`. Every
+/// component below `root` is checked with `symlink_metadata`, so a symlinked
+/// directory part refuses the path as well as a symlinked file (`symlink`).
+/// `root` itself is the user's choice and is not walked.
 pub fn hash_artifact(root: &Path, path: &str) -> (&'static str, Option<u64>, Option<String>) {
-    let full = root.join(path);
-    let meta = match std::fs::symlink_metadata(&full) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ("missing", None, None),
-        Err(_) => return ("unreadable", None, None),
-    };
-    if !meta.is_file() {
-        return ("not_a_file", None, None);
+    let parts: Vec<&str> = path.split('/').collect();
+    let mut full = root.to_path_buf();
+    for (index, part) in parts.iter().enumerate() {
+        full.push(part);
+        let meta = match std::fs::symlink_metadata(&full) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ("missing", None, None),
+            Err(_) => return ("unreadable", None, None),
+        };
+        if meta.file_type().is_symlink() {
+            return ("symlink", None, None);
+        }
+        let last = index + 1 == parts.len();
+        if !last && !meta.is_dir() {
+            return ("missing", None, None);
+        }
+        if last && !meta.is_file() {
+            return ("not_a_file", None, None);
+        }
     }
+    // Defence in depth: the resolved file must still be under the resolved root.
     let inside = match (std::fs::canonicalize(&full), std::fs::canonicalize(root)) {
         (Ok(file), Ok(root)) => file.starts_with(root),
         _ => false,
@@ -1497,12 +1533,26 @@ mod tests {
             std::fs::write(outside.path().join("secret"), "x").unwrap();
             std::os::unix::fs::symlink(outside.path().join("secret"), root.path().join("link"))
                 .unwrap();
-            assert_eq!(hash_artifact(root.path(), "link").0, "not_a_file");
+            assert_eq!(hash_artifact(root.path(), "link").0, "symlink");
             std::os::unix::fs::symlink(outside.path(), root.path().join("dir")).unwrap();
-            assert_eq!(
-                hash_artifact(root.path(), "dir/secret").0,
-                "outside_repository"
-            );
+            assert_eq!(hash_artifact(root.path(), "dir/secret").0, "symlink");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_intermediate_directory_symlink_inside_the_root_is_refused() {
+        let root = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(root.path().join("real/sub")).unwrap();
+        std::fs::write(root.path().join("real/sub/r.txt"), "report").unwrap();
+        // Points inside the root, so a containment check alone would accept it.
+        std::os::unix::fs::symlink(root.path().join("real"), root.path().join("alias")).unwrap();
+        assert_eq!(hash_artifact(root.path(), "real/sub/r.txt").0, "present");
+        assert_eq!(
+            hash_artifact(root.path(), "alias/sub/r.txt"),
+            ("symlink", None, None)
+        );
+        std::fs::write(root.path().join("plain"), "x").unwrap();
+        assert_eq!(hash_artifact(root.path(), "plain/r.txt").0, "missing");
     }
 }
