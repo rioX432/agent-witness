@@ -32,8 +32,9 @@ use crate::digest::{event_metrics, DigestSession, EventMetrics};
 
 /// Sidecar schema/derivation version. Bump whenever [`EventMetrics`] gains a
 /// field or any of its fields is derived differently, so every older sidecar
-/// is rebuilt instead of read.
-pub const SUMMARY_VERSION: u32 = 1;
+/// is rebuilt instead of read. 2: intervention facts and final-message state
+/// (issue #89).
+pub const SUMMARY_VERSION: u32 = 2;
 
 /// Version of the binary that derived the metrics. A sidecar from another
 /// release is rebuilt: the flag matcher and test classifier can change between

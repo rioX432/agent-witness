@@ -1,0 +1,573 @@
+{
+  "provenance": "synthetic",
+  "description": "Hand-written intervention, wait and claim-tension scenario for issue #89. Each session lists the hook payloads emit receives with receive times, the capture profile, and the AGENT_WITNESS_* variables present in the hook environment. Not recorded from live sessions.",
+  "now_ms": 1700007200000,
+  "sessions": [
+    {
+      "session_id": "iv-claude-main",
+      "agent": "claude-code",
+      "capture": "full",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "task-iv",
+        "AGENT_WITNESS_RUN_ID": "run-iv1"
+      },
+      "hooks": [
+        {
+          "ts": 1700000000000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000001000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic first prompt."
+          }
+        },
+        {
+          "ts": 1700000002000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "toolu_0000000101",
+            "tool_input": {
+              "questions": [
+                {
+                  "question": "Synthetic question?"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "ts": 1700000047000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "toolu_0000000101",
+            "tool_input": {
+              "questions": [
+                {
+                  "question": "Synthetic question?"
+                }
+              ]
+            },
+            "tool_response": "Synthetic answer"
+          }
+        },
+        {
+          "ts": 1700000050000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "cargo test --workspace"
+            }
+          }
+        },
+        {
+          "ts": 1700000051000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "Notification",
+            "notification_type": "permission_prompt",
+            "message": "Synthetic notification text"
+          }
+        },
+        {
+          "ts": 1700000080000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000102",
+            "tool_input": {
+              "command": "cargo test --workspace"
+            }
+          }
+        },
+        {
+          "ts": 1700000090000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000102",
+            "tool_input": {
+              "command": "cargo test --workspace"
+            },
+            "error": "Synthetic interrupt",
+            "is_interrupt": true
+          }
+        },
+        {
+          "ts": 1700000120000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic second prompt."
+          }
+        },
+        {
+          "ts": 1700000121000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "SubagentStart",
+            "agent_id": "agent-0001",
+            "agent_type": "Explore"
+          }
+        },
+        {
+          "ts": 1700000122000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "toolu_0000000103",
+            "tool_input": {
+              "questions": [
+                {
+                  "question": "Synthetic worker question?"
+                }
+              ]
+            },
+            "agent_id": "agent-0001",
+            "agent_type": "Explore"
+          }
+        },
+        {
+          "ts": 1700000130000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "SubagentStop",
+            "agent_id": "agent-0001",
+            "agent_type": "Explore",
+            "stop_hook_active": false,
+            "last_assistant_message": "Synthetic worker report: tests pass."
+          }
+        },
+        {
+          "ts": 1700000140000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000104",
+            "tool_input": {
+              "command": "git push -u origin HEAD"
+            }
+          }
+        },
+        {
+          "ts": 1700000141000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000104",
+            "tool_input": {
+              "command": "git push -u origin HEAD"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000150000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000105",
+            "tool_input": {
+              "command": "gh pr create --fill"
+            }
+          }
+        },
+        {
+          "ts": 1700000152000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000105",
+            "tool_input": {
+              "command": "gh pr create --fill"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000160000,
+          "payload": {
+            "session_id": "iv-claude-main",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "last_assistant_message": "Done. All tests pass and the build is green."
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "iv-claude-retry",
+      "agent": "claude-code",
+      "capture": "full",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "task-iv",
+        "AGENT_WITNESS_RUN_ID": "run-iv2",
+        "AGENT_WITNESS_ATTEMPT": "2",
+        "AGENT_WITNESS_RETRY_OF": "run-iv1"
+      },
+      "hooks": [
+        {
+          "ts": 1700000600000,
+          "payload": {
+            "session_id": "iv-claude-retry",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700000601000,
+          "payload": {
+            "session_id": "iv-claude-retry",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic retry prompt."
+          }
+        },
+        {
+          "ts": 1700000605000,
+          "payload": {
+            "session_id": "iv-claude-retry",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PermissionDenied",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000201",
+            "tool_input": {
+              "command": "rm -rf target"
+            },
+            "reason": "Synthetic automatic denial"
+          }
+        },
+        {
+          "ts": 1700000610000,
+          "payload": {
+            "session_id": "iv-claude-retry",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000202",
+            "tool_input": {
+              "command": "cargo test"
+            }
+          }
+        },
+        {
+          "ts": 1700000640000,
+          "payload": {
+            "session_id": "iv-claude-retry",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000202",
+            "tool_input": {
+              "command": "cargo test"
+            },
+            "tool_response": "synthetic output"
+          }
+        },
+        {
+          "ts": 1700000650000,
+          "payload": {
+            "session_id": "iv-claude-retry",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "last_assistant_message": "Tests pass."
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "iv-codex-wait",
+      "agent": "codex",
+      "capture": "full",
+      "env": {},
+      "hooks": [
+        {
+          "ts": 1700001000000,
+          "payload": {
+            "session_id": "iv-codex-wait",
+            "transcript_path": "/home/user/.codex/sessions/rollout-synthetic.jsonl",
+            "cwd": "/home/user/project-b",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700001001000,
+          "payload": {
+            "session_id": "iv-codex-wait",
+            "transcript_path": "/home/user/.codex/sessions/rollout-synthetic.jsonl",
+            "cwd": "/home/user/project-b",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic codex prompt.",
+            "turn_id": "turn-0001"
+          }
+        },
+        {
+          "ts": 1700001002000,
+          "payload": {
+            "session_id": "iv-codex-wait",
+            "transcript_path": "/home/user/.codex/sessions/rollout-synthetic.jsonl",
+            "cwd": "/home/user/project-b",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "call_0000000000000301",
+            "tool_input": {
+              "command": "cargo build"
+            },
+            "turn_id": "turn-0001"
+          }
+        },
+        {
+          "ts": 1700001004000,
+          "payload": {
+            "session_id": "iv-codex-wait",
+            "transcript_path": "/home/user/.codex/sessions/rollout-synthetic.jsonl",
+            "cwd": "/home/user/project-b",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "call_0000000000000301",
+            "tool_input": {
+              "command": "cargo build"
+            },
+            "tool_response": "synthetic output",
+            "turn_id": "turn-0001"
+          }
+        },
+        {
+          "ts": 1700001005000,
+          "payload": {
+            "session_id": "iv-codex-wait",
+            "transcript_path": "/home/user/.codex/sessions/rollout-synthetic.jsonl",
+            "cwd": "/home/user/project-b",
+            "hook_event_name": "Interrupt",
+            "turn_id": "turn-0001"
+          }
+        },
+        {
+          "ts": 1700001007000,
+          "payload": {
+            "session_id": "iv-codex-wait",
+            "transcript_path": "/home/user/.codex/sessions/rollout-synthetic.jsonl",
+            "cwd": "/home/user/project-b",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic follow-up.",
+            "turn_id": "turn-0002"
+          }
+        },
+        {
+          "ts": 1700001010000,
+          "payload": {
+            "session_id": "iv-codex-wait",
+            "transcript_path": "/home/user/.codex/sessions/rollout-synthetic.jsonl",
+            "cwd": "/home/user/project-b",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "cargo test"
+            },
+            "turn_id": "turn-0002"
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "iv-claude-minimal",
+      "agent": "claude-code",
+      "capture": "minimal",
+      "env": {},
+      "hooks": [
+        {
+          "ts": 1700001500000,
+          "payload": {
+            "session_id": "iv-claude-minimal",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700001501000,
+          "payload": {
+            "session_id": "iv-claude-minimal",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic minimal prompt."
+          }
+        },
+        {
+          "ts": 1700001502000,
+          "payload": {
+            "session_id": "iv-claude-minimal",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000401",
+            "tool_input": {
+              "command": "cargo test"
+            }
+          }
+        },
+        {
+          "ts": 1700001530000,
+          "payload": {
+            "session_id": "iv-claude-minimal",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "last_assistant_message": "All tests pass."
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "iv-claude-input",
+      "agent": "claude-code",
+      "capture": "full",
+      "env": {},
+      "hooks": [
+        {
+          "ts": 1700002000000,
+          "payload": {
+            "session_id": "iv-claude-input",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "SessionStart",
+            "source": "startup"
+          }
+        },
+        {
+          "ts": 1700002001000,
+          "payload": {
+            "session_id": "iv-claude-input",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic prompt."
+          }
+        },
+        {
+          "ts": 1700002002000,
+          "payload": {
+            "session_id": "iv-claude-input",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_0000000501",
+            "tool_input": {
+              "command": "cargo build"
+            }
+          }
+        },
+        {
+          "ts": 1700002010000,
+          "payload": {
+            "session_id": "iv-claude-input",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "last_assistant_message": "I ran the build; it needs your input."
+          }
+        },
+        {
+          "ts": 1700002011000,
+          "payload": {
+            "session_id": "iv-claude-input",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "Notification",
+            "notification_type": "idle_prompt",
+            "message": "Synthetic notification text"
+          }
+        },
+        {
+          "ts": 1700002311000,
+          "payload": {
+            "session_id": "iv-claude-input",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Synthetic answer prompt."
+          }
+        },
+        {
+          "ts": 1700002320000,
+          "payload": {
+            "session_id": "iv-claude-input",
+            "transcript_path": "/home/user/.claude/projects/project/session.jsonl",
+            "cwd": "/home/user/project-c",
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+            "last_assistant_message": "Refactored the parser as asked."
+          }
+        }
+      ]
+    }
+  ]
+}
