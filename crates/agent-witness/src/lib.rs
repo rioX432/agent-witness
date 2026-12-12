@@ -8,6 +8,7 @@ mod backup;
 mod file_refs;
 
 pub mod capture;
+pub mod citations;
 pub mod claim;
 pub mod digest;
 pub mod emit;

@@ -25,6 +25,7 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::citations::{event_ref, session_ref};
 use crate::claim::{build_claim_vs_reality, ClaimVsReality};
 use crate::file_refs::file_references;
 use crate::flags::{flags_for_command, Flag};
@@ -56,6 +57,9 @@ pub struct SessionReport {
     pub agent: Option<AgentIdentity>,
     /// Session id this report describes.
     pub session_id: String,
+    /// Citation reference for the whole session (`aw:v1:<id>`, ADR-0008);
+    /// `None` when the id falls outside the citable character set.
+    pub session_ref: Option<String>,
     /// Headline counts and timing.
     pub summary: Summary,
     /// Destructive-class command flags, critical-first (an incident reviewer
@@ -138,6 +142,10 @@ pub struct TimelineDigestEntry {
     pub duration_ms: Option<i64>,
     /// One-line human summary (file path, command, prompt text, …).
     pub summary: String,
+    /// Citation reference for this row's primary event
+    /// (`aw:v1:<id>#<raw_event_ref>`, ADR-0008); `None` when the event carries
+    /// no citable `raw_event_ref`. Check citations with `check-citations`.
+    pub evidence_ref: Option<String>,
 }
 
 /// Build a [`SessionReport`] from a session read.
@@ -161,7 +169,7 @@ pub fn build_report(
     let commands = collect_commands(&entries);
     let flags = collect_flags(&commands);
     let claim_vs_reality = build_claim_vs_reality(&read.events, &entries);
-    let timeline = collect_timeline(&entries, base_ts);
+    let timeline = collect_timeline(session_id, &entries, base_ts);
 
     let summary = Summary {
         started_ms: started_ms.or(first_ts),
@@ -200,6 +208,7 @@ pub fn build_report(
     SessionReport {
         agent,
         session_id: session_id.to_string(),
+        session_ref: session_ref(session_id),
         summary,
         flags,
         claim_vs_reality,
@@ -272,7 +281,11 @@ fn collect_flags(commands: &[CommandRun]) -> Vec<Flag> {
 }
 
 /// One condensed digest row per timeline entry.
-fn collect_timeline(entries: &[TimelineEntry], base_ts: i64) -> Vec<TimelineDigestEntry> {
+fn collect_timeline(
+    session_id: &str,
+    entries: &[TimelineEntry],
+    base_ts: i64,
+) -> Vec<TimelineDigestEntry> {
     entries
         .iter()
         .map(|entry| TimelineDigestEntry {
@@ -284,6 +297,7 @@ fn collect_timeline(entries: &[TimelineEntry], base_ts: i64) -> Vec<TimelineDige
             status: entry.tool_status.map(|s| s.json_label()),
             duration_ms: entry.duration_ms,
             summary: entry.summary.clone(),
+            evidence_ref: event_ref(session_id, entry.call.raw_event_ref.as_deref()),
         })
         .collect()
 }
