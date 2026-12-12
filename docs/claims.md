@@ -62,7 +62,7 @@ live session; real, version-pinned captures are tracked in #97.
 | Claim | Evidence level | Boundary |
 |---|---|---|
 | A session without a usage sidecar is "usage unavailable", not zero tokens. | tested: `crates/agent-witness/src/digest.rs::session_with_usage_contributes_tokens_and_without_is_unavailable` | Tokens are not cost. Usage comes from the transcript and is missing when the transcript adapter is off or fails. |
-| The digest gives the same result from `summary.json` sidecars as from a full read. | tested: `crates/agent-witness/src/summary.rs::sidecar_digest_equals_full_read_digest_over_all_fixtures`, `crates/agent-witness/src/summary.rs::corrupt_and_foreign_version_sidecars_fall_back_to_a_full_read` | Freshness is a fingerprint (length, mtime, hash of the last 4 KiB). A same-length edit that keeps the mtime and the last 4 KiB is not detected. |
+| The digest gives the same result from `summary.json` sidecars as from a full read. | tested: `crates/agent-witness/src/summary.rs::sidecar_digest_equals_full_read_digest_over_all_fixtures`, `crates/agent-witness/src/summary.rs::corrupt_and_foreign_version_sidecars_fall_back_to_a_full_read` | Freshness is a fingerprint (length, mtime, hash of the last 4 KiB). A same-length edit that keeps the mtime and the last 4 KiB is not detected. A sidecar is also trusted across builds of the same release version, so a development build that changes how counts are derived without bumping `SUMMARY_VERSION` reads old counts. |
 | The digest uses no judgment wording. | tested: `crates/agent-witness/src/digest.rs::markdown_never_uses_judgment_wording` | Fixed word list. |
 
 ## Files agent-witness edits outside its store
@@ -91,7 +91,7 @@ live session; real, version-pinned captures are tracked in #97.
 | `~/.agent-witness/sessions/<id>/events.jsonl` | Normalized events, including assistant prose taken from the transcript. | You delete it. |
 | `~/.agent-witness/sessions/<id>/meta.json` | Session id, first-seen time, configured agent. | You delete it. |
 | `~/.agent-witness/sessions/<id>/usage.json` | Per-model token totals derived from the transcript. | You delete it. |
-| `~/.agent-witness/sessions/<id>/summary.json` | Derived digest counts (project key from cwd, prompt, tool, command and flag counts). Safe to delete; `digest` rebuilds it. | You delete it. |
+| `~/.agent-witness/sessions/<id>/summary.json` | Derived digest data: project key and name from the first cwd, agent identity, first event time, prompt, tool, command, flag and test-command counts, and every distinct `file_path` a tool call referenced. Safe to delete; `digest` rebuilds it. A crash mid-write can leave a `summary.json.tmp.<pid>` file beside it, which nothing reads. | You delete it. |
 | `$XDG_RUNTIME_DIR/agent-witness/witness.sock`, else `~/.agent-witness/witness.sock` | Socket for the optional `watch` daemon. | `watch` exits. |
 | `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.claude/skills/witness/SKILL.md`, and their `.bak-<timestamp>` backups | Hook registrations, the `/witness` skill, and the previous file content. | You delete them, or `init --remove` for the managed entries. |
 

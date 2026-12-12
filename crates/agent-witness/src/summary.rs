@@ -19,8 +19,10 @@
 //! when `digest` had to fall back (lazy rebuild of older stores). Every write is
 //! guarded by fingerprinting the logs before AND after the read: if anything was
 //! appended in between, nothing is written, so a sidecar can never claim to
-//! cover bytes it did not read. Failures are isolated and never break recording
-//! or the digest.
+//! cover bytes it did not read. Sidecar read and write failures are isolated:
+//! they never break recording, and an unreadable sidecar only costs the digest
+//! a full read. An unreadable event or raw log still fails the digest, exactly
+//! as it did before sidecars existed.
 
 use agent_witness_core::{hooks, SessionStore, SourceFingerprint, StoreError};
 use serde::{Deserialize, Serialize};
@@ -102,24 +104,30 @@ impl SidecarStats {
 }
 
 /// Look up a session's sidecar and classify it against the logs on disk.
+///
+/// Infallible on purpose: a sidecar that exists but cannot be read (wrong
+/// owner, permissions, not a regular file) is classified [`SidecarState::Corrupt`]
+/// so the caller falls back to a full read instead of aborting the digest.
 fn lookup(
     store: &SessionStore,
     session_id: &str,
     current: &SourceFingerprint,
-) -> Result<(SidecarState, Option<SummaryFile>), StoreError> {
-    let Some(bytes) = store.read_summary_bytes(session_id)? else {
-        return Ok((SidecarState::Missing, None));
+) -> (SidecarState, Option<SummaryFile>) {
+    let bytes = match store.read_summary_bytes(session_id) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return (SidecarState::Missing, None),
+        Err(_) => return (SidecarState::Corrupt, None),
     };
     let Ok(file) = serde_json::from_slice::<SummaryFile>(&bytes) else {
-        return Ok((SidecarState::Corrupt, None));
+        return (SidecarState::Corrupt, None);
     };
     if file.v != SUMMARY_VERSION || file.generator != GENERATOR {
-        return Ok((SidecarState::OtherVersion, None));
+        return (SidecarState::OtherVersion, None);
     }
     if file.session_id != session_id || &file.source != current {
-        return Ok((SidecarState::Stale, None));
+        return (SidecarState::Stale, None);
     }
-    Ok((SidecarState::Fresh, Some(file)))
+    (SidecarState::Fresh, Some(file))
 }
 
 /// Read a session in full and derive its summary, guarded so the result never
@@ -200,7 +208,7 @@ pub fn collect_digest_sessions(
         let created_ts = store.read_meta(&id).ok().map(|m| m.created_ts);
         let usage = store.read_usage(&id)?;
         let current = store.source_fingerprint(&id)?;
-        let (state, fresh) = lookup(store, &id, &current)?;
+        let (state, fresh) = lookup(store, &id, &current);
         stats.record(state);
         let file = match fresh {
             Some(file) => file,
@@ -358,6 +366,21 @@ mod tests {
 
         assert_eq!(stats.corrupt, 1);
         assert_eq!(stats.other_version, 1);
+        assert_eq!(report, full_read_digest(&store));
+    }
+
+    #[test]
+    fn an_unreadable_sidecar_falls_back_to_a_full_read_instead_of_failing() {
+        let tmp = TempDir::new().unwrap();
+        let store = store_with_all_fixtures(&tmp);
+        let id = store.list_sessions().unwrap()[0].clone();
+        // A directory at the sidecar path makes the read fail with an error
+        // other than NotFound, regardless of the user's privileges.
+        std::fs::create_dir(tmp.path().join(&id).join("summary.json")).unwrap();
+
+        let (report, stats) = sidecar_digest(&store);
+
+        assert_eq!(stats.corrupt, 1);
         assert_eq!(report, full_read_digest(&store));
     }
 

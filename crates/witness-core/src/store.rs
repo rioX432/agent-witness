@@ -390,7 +390,10 @@ impl SessionStore {
         let dir = self.session_dir(session_id);
         let tmp_path = dir.join(format!("{SUMMARY_TMP_PREFIX}{}", std::process::id()));
         let final_path = dir.join(SUMMARY_FILE);
-        fs::write(&tmp_path, bytes).map_err(|e| StoreError::io(&tmp_path, e))?;
+        if let Err(e) = fs::write(&tmp_path, bytes) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(StoreError::io(&tmp_path, e));
+        }
         if let Err(e) = fs::rename(&tmp_path, &final_path) {
             let _ = fs::remove_file(&tmp_path);
             return Err(StoreError::io(&final_path, e));

@@ -178,9 +178,11 @@ pub fn summarize(id: &str, created_ts: Option<i64>, events: &[AgentEvent]) -> Se
     // after the `Stop`/`SessionEnd` record that triggered them, so keying on
     // the raw last line would let an `observed` transcript event mask a
     // directly observed turn end / session end.
-    // A worker finishing describes the worker, not the root turn, so a late
-    // background `SubagentStop` never masks the session's own `Stop` (#90).
-    // This matches `liveness::event_activity`, which ignores it too.
+    // A worker finishing describes the worker, not the root turn, so a
+    // `SubagentStop` that arrives after the session's own `Stop` does not mask
+    // it (#90). Other hook events a background worker sends after that `Stop`
+    // (a tool call, say) still count: the session is doing work, so it reads
+    // as running. This matches `liveness::event_activity`.
     let last_hook_kind = events
         .iter()
         .rev()
