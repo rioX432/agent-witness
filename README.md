@@ -528,6 +528,66 @@ Whether Claude Code and Codex pass your shell's variables to hook commands has
 not been checked in a live session yet (#97); `tasks bind` works either way.
 See [ADR-0010](docs/adr/0010-task-run-lineage.md).
 
+## Revision-bound evidence: `evidence` (experimental)
+
+`evidence` puts what is known about a task's checks into one read-only bundle,
+bound to the repository revision it describes. You declare the acceptance
+criteria and the checks that prove them; agent-witness lines up the recorded
+runs and any external results (a CI run, a verifier's re-run) against the
+revision **as it is when the bundle is built**, and says which evidence is for
+that revision.
+
+```bash
+agent-witness evidence task:task-0001 --criteria criteria.json \
+    --attestations ci.jsonl --artifact target/report.txt --repo . # Markdown
+agent-witness evidence <session> --repo . --json > bundle.json    # same data
+agent-witness evidence revision --repo . --json                   # fingerprint of this working tree
+
+# A verifier or CI appends a typed result for the exact revision it checked:
+agent-witness evidence attest --check unit --result passed \
+    --source-kind ci --source-id github-actions/run-123 --repo . >> ci.jsonl
+
+agent-witness evidence verify bundle.json --root . --expect-head sha256:...
+```
+
+The criteria file (`agent-witness.criteria.v0`) lists criteria ids, the check
+ids each needs, optional exact commands for those checks, and artifact paths.
+Criteria are never inferred. Each check gets one status: `matching`,
+`stale_revision`, `mismatch`, `missing` or `unknown`, with a reason code:
+
+- A run the hooks recorded carries no revision, so it is never `matching`. It
+  is `stale_revision` when a recorded edit followed it, otherwise `unknown`.
+  An exit code of 0 (from the Codex rollout) is kept with its source and is
+  never a pass.
+- Only an attestation for exactly the bundle's revision (commit, tree or
+  working-tree digest; a dirty tree needs the digest) makes a check `matching`
+  (passed) or `mismatch` (failed or error). Attestations are read as data and
+  never executed; their source kind and id are declared by whoever wrote them,
+  not authenticated.
+- Claims are the agent's final messages, kept by reference and digest; their
+  `aw:v1:` citations are checked like `check-citations`.
+
+Git runs only in the directory you pass as `--repo`, never in a directory taken
+from the record (such as a session's cwd). It runs with that repository's own
+configuration, exactly as when you run git there, and some of that
+configuration can execute commands (clean filters, for example), so name only a
+repository you trust. Without `--repo`, no git process starts and the revision
+is `unavailable` (`repo_not_specified`), so no attestation can be `matching`;
+the sessions' recorded cwd is printed on stderr as a hint only.
+
+The default bundle holds ids, references, statuses, times, counts and digests:
+no prompt, command text, command output, final-message text or artifact
+content (`--full` adds the final message only). Every section is anchored in an
+unsigned hash chain (`aw-chain-v0`). `evidence verify` checks offline that the
+chain is intact, that the notice and threat-model text are unchanged, that
+recorded reference statuses and events prefixes still hold and, with `--root`, that artifacts still have their digests. Exit `0`:
+consistent; `1`: inconsistent; `2`: could not run. The chain detects a changed
+bundle and, against a head published elsewhere, a regenerated one; it does not
+detect omitted actions or tampering by a process running as you. Nothing is
+uploaded or enforced. Sample output:
+[`docs/evidence/sample-bundle.md`](docs/evidence/sample-bundle.md). See
+[ADR-0012](docs/adr/0012-revision-bound-evidence-bundles.md).
+
 ## Install
 
 ```bash
