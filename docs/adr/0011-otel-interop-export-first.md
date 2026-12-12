@@ -37,10 +37,15 @@ line numbers.
    the default OTLP output is a strict subset of the default JSON export (it
    also leaves out paths and cwd). `--full` adds the GenAI opt-in content
    attributes.
-4. **Deterministic ids.** Trace id from the session id, span ids from the
+4. **Deterministic ids.** Trace id from the session id; a tool span id from
+   the session id and the call's `tool_use_id`, any other span id from the
    session id and the span's first `raw_event_ref` (FNV-1a), so re-exports are
-   stable and dedupable by `(traceId, spanId)`. The derivation is part of
-   `aw-otlp-v1`.
+   stable and dedupable by `(traceId, spanId)`. Because hook delivery is
+   at-least-once, a re-delivered tool hook is folded into the span of its
+   `tool_use_id` and cited there (`aw.duplicate_refs`), so one call is one span
+   and every event is still cited exactly once. A span never ends before it
+   starts (an earlier-received end is clamped and flagged). The derivation is
+   part of `aw-otlp-v1`.
 5. **No import now.** Native Claude Code / Codex telemetry is not ingested.
    If it ever is, it enters as a separate source with `observed` attribution,
    joined to hook records on `tool_use_id` and the session id, never counted as

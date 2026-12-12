@@ -235,12 +235,29 @@ fn all_values(doc: &Value, key: &str) -> Vec<String> {
     out
 }
 
+/// Every string in array attributes named `key` across spans.
+fn array_values(doc: &Value, key: &str) -> Vec<String> {
+    spans(doc)
+        .iter()
+        .filter_map(|span| attr(&span["attributes"], key))
+        .flat_map(|value| value["arrayValue"]["values"].as_array().unwrap().clone())
+        .map(|item| item["stringValue"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Every `raw_event_ref` the document cites, folded duplicates included.
+fn cited_raw_refs(doc: &Value) -> Vec<String> {
+    let mut cited = all_values(doc, "aw.raw_event_ref");
+    cited.extend(array_values(doc, "aw.duplicate_refs"));
+    cited.sort();
+    cited
+}
+
 #[test]
 fn every_recorded_event_is_cited_exactly_once() {
     let events = fixture_events();
     let doc = export_value(SCENARIO, events.clone(), false);
-    let mut cited = all_values(&doc, "aw.raw_event_ref");
-    cited.sort();
+    let cited = cited_raw_refs(&doc);
     let mut recorded: Vec<String> = events
         .iter()
         .filter_map(|e| e.raw_event_ref.clone())
@@ -479,4 +496,211 @@ fn cli_writes_one_otlp_line_and_stays_minimized_by_default() {
     let (full, warning) = run(&["--full"]);
     assert!(full.contains(CANARY));
     assert!(warning.contains("--full export includes everything recorded"));
+}
+
+/// Fixture events with the `toolu_0002` call and result delivered twice (hook
+/// delivery is at-least-once), each re-delivery with its own raw line.
+fn events_with_redelivered_tool_hooks() -> Vec<AgentEvent> {
+    let lines = fixture_lines();
+    let mut events = fixture_events();
+    let redelivered = [(4, "raw-dup-call"), (5, "raw-dup-result")];
+    for (offset, (line, raw)) in redelivered.iter().enumerate() {
+        let value = serde_json::from_str(&lines[*line]).unwrap();
+        let ts = BASE_TS + 5 * TS_STEP + 1 + offset as i64;
+        events.insert(6 + offset, normalize(&value, ts, raw).unwrap());
+    }
+    events
+}
+
+#[test]
+fn redelivered_tool_hooks_fold_into_one_span_and_are_each_cited_once() {
+    let clean = export_value(SCENARIO, fixture_events(), false);
+    let events = events_with_redelivered_tool_hooks();
+    let doc = export_value(SCENARIO, events.clone(), false);
+
+    let matching: Vec<&Value> = spans(&doc)
+        .iter()
+        .filter(|s| attr_str(s, "gen_ai.tool.call.id") == Some("toolu_0002"))
+        .collect();
+    assert_eq!(matching.len(), 1, "one call, one span");
+    let span = matching[0];
+    assert_eq!(span["spanId"], span_named(&clean, "toolu_0002")["spanId"]);
+    assert_eq!(attr_str(span, "aw.span.id_basis"), Some("tool_use_id"));
+    assert_eq!(attr_str(span, "aw.raw_event_ref"), Some("raw-4"));
+    assert_eq!(attr_str(span, "aw.raw_event_ref.end"), Some("raw-5"));
+    assert_eq!(
+        array_values(&doc, "aw.duplicate_refs"),
+        vec!["raw-dup-call", "raw-dup-result"]
+    );
+    assert_eq!(
+        array_values(&doc, "aw.duplicate_evidence_refs"),
+        vec![
+            "aw:v1:otel-nested#raw-dup-call",
+            "aw:v1:otel-nested#raw-dup-result"
+        ]
+    );
+    assert_eq!(
+        attr(&span["attributes"], "aw.duplicate_count").unwrap()["intValue"],
+        "2"
+    );
+    // Folding changes neither the times nor the outcome of the first delivery.
+    let original = span_named(&clean, "toolu_0002");
+    assert_eq!(span["startTimeUnixNano"], original["startTimeUnixNano"]);
+    assert_eq!(span["endTimeUnixNano"], original["endTimeUnixNano"]);
+    assert_eq!(attr_str(span, "aw.outcome"), Some("ok"));
+    assert_eq!(spans(&doc).len(), spans(&clean).len());
+
+    let mut recorded: Vec<String> = events
+        .iter()
+        .filter_map(|e| e.raw_event_ref.clone())
+        .collect();
+    recorded.sort();
+    assert_eq!(
+        cited_raw_refs(&doc),
+        recorded,
+        "every event cited exactly once"
+    );
+}
+
+#[test]
+fn a_result_recorded_before_its_call_keeps_one_span() {
+    let call = serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s",
+        "tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "x"}});
+    let result = serde_json::json!({"hook_event_name": "PostToolUse", "session_id": "s",
+        "tool_name": "Bash", "tool_use_id": "t1", "tool_response": {"stdout": "y"}});
+    let events = vec![
+        normalize(&result, BASE_TS, "raw-0").unwrap(),
+        normalize(&call, BASE_TS + TS_STEP, "raw-1").unwrap(),
+    ];
+    let doc = export_value("s", events, false);
+    let tools: Vec<&Value> = spans(&doc)
+        .iter()
+        .filter(|s| attr_str(s, "aw.span.type") == Some("tool"))
+        .collect();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(attr_str(tools[0], "aw.raw_event_ref"), Some("raw-0"));
+    assert_eq!(array_values(&doc, "aw.duplicate_refs"), vec!["raw-1"]);
+    assert_eq!(cited_raw_refs(&doc), vec!["raw-0", "raw-1"]);
+}
+
+const CANARY_KEY: &str = "AW_CANARY_KEY_sk-live-123";
+
+#[test]
+fn payload_key_names_never_reach_the_default_export() {
+    let mcp_call = serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "k",
+        "tool_name": "mcp__vault__lookup", "tool_use_id": "t1",
+        "tool_input": {CANARY_KEY: "v", "file_path": "/w/a.rs"}});
+    let mcp_result = serde_json::json!({"hook_event_name": "PostToolUse", "session_id": "k",
+        "tool_name": "mcp__vault__lookup", "tool_use_id": "t1",
+        "tool_input": {CANARY_KEY: "v"}, "tool_response": {"ok": true}});
+    let full_recorded = vec![
+        normalize(&mcp_call, BASE_TS, "raw-0").unwrap(),
+        normalize(&mcp_result, BASE_TS + TS_STEP, "raw-1").unwrap(),
+    ];
+    // The same events recorded under the `minimal` capture profile, whose
+    // stored marker already names the dropped key.
+    let minimal_recorded: Vec<AgentEvent> = full_recorded
+        .iter()
+        .cloned()
+        .map(|mut event| {
+            agent_witness_core::capture::minimize_event(
+                &mut event,
+                agent_witness_core::capture::CAPTURE_MINIMAL_V1,
+            );
+            event
+        })
+        .collect();
+    assert!(serde_json::to_string(&minimal_recorded)
+        .unwrap()
+        .contains(CANARY_KEY));
+
+    for events in [full_recorded.clone(), minimal_recorded] {
+        let doc = export_value("k", events, false);
+        let rendered = serde_json::to_string(&doc).unwrap();
+        assert!(!rendered.contains(CANARY_KEY), "key name leaked");
+        assert!(!rendered.contains("tool_input.file_path"));
+        let span = span_named(&doc, "t1");
+        let omitted = attr(&span["attributes"], "aw.capture.omitted").unwrap();
+        assert!(omitted.to_string().contains("\"tool_input.*\""));
+    }
+    let full = serde_json::to_string(&export_value("k", full_recorded, true)).unwrap();
+    assert!(full.contains(CANARY_KEY), "--full is the opt-in");
+}
+
+/// Every span ends at or after its start, and every parent exists.
+fn assert_well_formed(doc: &Value) {
+    let ids: HashSet<&str> = spans(doc)
+        .iter()
+        .map(|s| s["spanId"].as_str().unwrap())
+        .collect();
+    for span in spans(doc) {
+        let start: u64 = span["startTimeUnixNano"].as_str().unwrap().parse().unwrap();
+        let end: u64 = span["endTimeUnixNano"].as_str().unwrap().parse().unwrap();
+        assert!(end >= start, "{} ends before it starts", span["name"]);
+        if let Some(parent) = span.get("parentSpanId") {
+            assert!(
+                ids.contains(parent.as_str().unwrap()),
+                "{} has a dangling parent",
+                span["name"]
+            );
+        }
+    }
+}
+
+#[test]
+fn every_span_ends_after_it_starts_and_every_parent_exists() {
+    assert_well_formed(&export_value(SCENARIO, fixture_events(), false));
+    assert_well_formed(&export_value(
+        SCENARIO,
+        events_with_redelivered_tool_hooks(),
+        false,
+    ));
+
+    // Out-of-order receive times: each end arrives earlier than its start.
+    let at = |value: Value, step: i64, raw: &str| {
+        normalize(&value, BASE_TS + step * TS_STEP, raw).unwrap()
+    };
+    let events = vec![
+        at(
+            serde_json::json!({"hook_event_name": "SubagentStart", "session_id": "o",
+                "agent_id": "a1", "agent_type": "Explore"}),
+            3,
+            "raw-0",
+        ),
+        at(
+            serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "o",
+                "tool_name": "Read", "tool_use_id": "t1", "agent_id": "a1"}),
+            5,
+            "raw-1",
+        ),
+        at(
+            serde_json::json!({"hook_event_name": "PostToolUse", "session_id": "o",
+                "tool_name": "Read", "tool_use_id": "t1", "agent_id": "a1"}),
+            4,
+            "raw-2",
+        ),
+        at(
+            serde_json::json!({"hook_event_name": "SubagentStop", "session_id": "o",
+                "agent_id": "a1", "agent_type": "Explore"}),
+            1,
+            "raw-3",
+        ),
+    ];
+    let doc = export_value("o", events, false);
+    assert_well_formed(&doc);
+    for span in [span_named(&doc, "t1"), agent_span(&doc, "a1")] {
+        assert_eq!(span["startTimeUnixNano"], span["endTimeUnixNano"]);
+        assert_eq!(
+            attr(&span["attributes"], "aw.span.time_order_anomaly").unwrap()["boolValue"],
+            true
+        );
+        assert_eq!(
+            attr(&span["attributes"], "aw.span.end_observed").unwrap()["boolValue"],
+            true
+        );
+    }
+    let clean = export_value(SCENARIO, fixture_events(), false);
+    assert!(spans(&clean)
+        .iter()
+        .all(|s| attr(&s["attributes"], "aw.span.time_order_anomaly").is_none()));
 }

@@ -44,7 +44,7 @@ attribute name.
 | Recorded evidence | Span | Parent |
 |---|---|---|
 | The session (all events) | `aw.session`, starts at the earliest and ends at the latest recorded event time | none (root) |
-| `PreToolUse` paired with `PostToolUse` / `PostToolUseFailure` by `tool_use_id` (the same pairing `report` uses) | `execute_tool {tool_name}` | the subagent span of the `agent_id` that the call's own hook carried, otherwise the session span |
+| `PreToolUse` paired with `PostToolUse` / `PostToolUseFailure` by `tool_use_id` (the same pairing `report` uses). One span per `tool_use_id`: a re-delivered hook of the same call is folded in (see Ids and deduplication) | `execute_tool {tool_name}` | the subagent span of the `agent_id` that the call's own hook carried, otherwise the session span |
 | `SubagentStart` (paired with the next `SubagentStop` of the same `agent_id`) | `invoke_agent {agent_type}` | the session span |
 | Every other event (prompt, stop, notification, permission request, session start/end, transcript prose, recorder error) | a span event `aw.<kind>` | the span of its recorded `agent_id`, else the session span. A `PermissionDenied` that names a recorded `tool_use_id` goes on that tool span. |
 
@@ -72,13 +72,15 @@ agent-witness attributes (`aw.*`, part of `aw-otlp-v1`):
 | `aw.evidence_ref`, `aw.evidence_ref.end` | `aw:v1:` citation (ADR-0008) of the event that opened / closed the span. `check-citations` can resolve it. The session span cites the session. |
 | `aw.raw_event_ref`, `aw.raw_event_ref.end` | The `raw_event_ref` itself (also present when the session id cannot be cited). |
 | `aw.attribution`, `aw.confidence`, `aw.source` (and `.end`) | Attribution (`direct` / `observed` / `inferred`), confidence and source (`hooks` / `transcript`) of that event, copied unchanged. |
-| `aw.capture.profile`, `aw.capture.omitted` (and `.end`) | The allowlist applied and the fields it removed, per event. |
+| `aw.capture.profile`, `aw.capture.omitted` (and `.end`) | The allowlist applied and the fields it removed, per event. By default a removed member of `tool_input` is listed as `tool_input.*`, never by its own name: member names are payload data (an MCP tool's argument names are arbitrary and can carry a secret). Top-level hook field names are listed as recorded. `--full` lists the recorded marker unchanged. |
 | `aw.span.type` | `session` / `tool` / `subagent`. |
 | `aw.outcome` | Tool spans: `ok`, `completed`, `failed`, `interrupted` (the report's labels) or `unknown` (the report's `no-result`). Subagent spans: `stopped` or `unknown`. |
 | `aw.span.start_observed`, `aw.span.end_observed` | `false` when that end was not recorded. An unobserved end equals the start. |
+| `aw.span.time_order_anomaly` | `true` when the end event was received before the start event; the end is then clamped to the start, so no span ends before it starts. Absent otherwise. |
 | `aw.parent.basis` | `recorded_agent_id` (nested under a worker because the hook carried its `agent_id`) or `session_id`. |
 | `aw.agent.id` | Hook `agent_id`. |
-| `aw.span.id_from_raw_ref` | `false` when the span id came from the positional fallback (event without `raw_event_ref`). |
+| `aw.span.id_basis` | What the span id was derived from: `tool_use_id`, `raw_event_ref`, or `position` (the fallback for an event without `raw_event_ref`). |
+| `aw.duplicate_refs`, `aw.duplicate_evidence_refs`, `aw.duplicate_count` | Tool spans only, and only when later events shared the span's `tool_use_id` (a re-delivered hook, or a call recorded after its result): their `raw_event_ref`s, their `aw:v1:` citations, and how many were folded. They change neither the span's times nor its outcome. |
 | `aw.tool.reported_duration_ms` | `duration_ms` from the result hook, only when recorded. |
 | `aw.hook_event_name`, `aw.notification_type`, `aw.session_start.source`, `aw.session_end.reason` | Span-event metadata. |
 | Resource: `service.name=agent-witness`, `aw.otlp.mapping`, `aw.content`, `aw.allowlist`, `aw.time.basis=hook_receive_time`, `aw.otlp.scope_note`, `aw.session.id`, `aw.session.ref`, `aw.agent.name`, `aw.agent.basis`, `aw.session.skipped_lines` | Document-level provenance. `service.name` is the recorder, because the agent emitted none of these spans. |
@@ -101,11 +103,20 @@ a command succeeded (see `docs/claims.md`, Outcomes).
 
 - `traceId` = FNV-1a-128 over `aw-otlp-v1 ␟ trace ␟ <session id>` (32 hex digits).
 - `spanId` = FNV-1a-64 over `aw-otlp-v1 ␟ span ␟ <session id> ␟ <key>` (16 hex
-  digits). The key is `session` for the session span and `ref:<raw_event_ref>`
-  of the span's first recorded event otherwise: the `PreToolUse` of a tool
-  call (or its result when no call was recorded) and the `SubagentStart` of a
-  worker. An event without a `raw_event_ref` gets `seq:<n>` (its position among
-  such events), and the span says `aw.span.id_from_raw_ref=false`.
+  digits). The key is `session` for the session span; `tool:<tool_use_id>` for
+  a tool span whose call or result carries a `tool_use_id`; and otherwise
+  `ref:<raw_event_ref>` of the span's first recorded event (the `PreToolUse` of
+  a tool call without `tool_use_id`, or the `SubagentStart` of a worker). An
+  event without a `raw_event_ref` gets `seq:<n>` (its position among such
+  events). `aw.span.id_basis` names which key was used.
+- Hook delivery is at-least-once (`emit` may deliver the same hook twice). A
+  tool call is one span however often its hooks arrive: the first entry for a
+  `tool_use_id` creates the span, and every later event with that id is folded
+  into it and cited in `aw.duplicate_refs` instead of drawing a second span.
+  Subagent spans are keyed by the starting event's `raw_event_ref`, so a
+  re-delivered `SubagentStart` still opens a second worker span; the hook
+  stream has no id that tells a re-delivery from a second worker with the same
+  `agent_id`.
 - `␟` is U+001F. An all-zero id (invalid in OTLP) would become `…01`.
 
 Re-exporting a session gives the same ids. A span keeps its id when later
@@ -129,9 +140,12 @@ with the same session id produce the same trace id.
 | Recorder error text | Only the event kind (`aw.error`) is exported by default; the text can quote input. |
 | Unreadable lines | Only their count (`aw.session.skipped_lines`). |
 
-Every recorded event is cited exactly once (as a span start, span end or span
-event), so events are not dropped, only their content
-(`every_recorded_event_is_cited_exactly_once`).
+Every recorded event is cited exactly once (as a span start, span end, span
+event or folded duplicate in `aw.duplicate_refs`), so events are not dropped,
+only their content (`every_recorded_event_is_cited_exactly_once`,
+`redelivered_tool_hooks_fold_into_one_span_and_are_each_cited_once`). Events
+without a `raw_event_ref` cannot be cited by reference; a folded one is counted
+in `aw.duplicate_count`.
 
 ## GenAI conventions: supported and unsupported
 

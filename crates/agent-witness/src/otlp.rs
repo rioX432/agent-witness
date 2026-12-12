@@ -26,17 +26,23 @@
 //!   file paths, cwd, command text, tool output, error text or final messages.
 //!   `full` (an explicit flag) adds the opt-in content attributes.
 //!
-//! Trace and span ids are derived deterministically from the session id and
-//! each span's starting `raw_event_ref` (FNV-1a, see [`trace_id`] and
-//! [`span_id`]), so re-exporting a session yields the same ids and a consumer
-//! can drop duplicates by `(traceId, spanId)`.
+//! Trace and span ids are derived deterministically from the session id and a
+//! per-span key (FNV-1a, see [`trace_id`] and [`span_id`]): a tool span is
+//! keyed by its `tool_use_id`, any other span by its starting
+//! `raw_event_ref`. Re-exporting a session yields the same ids and a consumer
+//! can drop duplicates by `(traceId, spanId)`. Hook delivery is at-least-once,
+//! so a re-delivered tool hook is folded into the span of its `tool_use_id`
+//! and cited there (`aw.duplicate_refs`) instead of drawing a second span.
+//!
+//! A span never ends before it starts: an end event received earlier than its
+//! start is clamped to the start and flagged `aw.span.time_order_anomaly`.
 //!
 //! The mapping, the pinned specification versions and what is lost relative to
 //! the canonical record are documented in `docs/interop/otel-mapping.md`; the
 //! import/export decision is ADR-0011. This module is pure apart from
 //! [`build_otlp_export`], which reads the store.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use agent_witness_core::capture::{self, CAPTURE_MINIMAL_V1};
 use agent_witness_core::{
@@ -88,7 +94,16 @@ const CONTENT_FULL: &str = "full";
 const ID_SEPARATOR: &str = "\u{1f}";
 const SPAN_KEY_SESSION: &str = "session";
 const SPAN_KEY_REF_PREFIX: &str = "ref:";
+const SPAN_KEY_TOOL_PREFIX: &str = "tool:";
 const SPAN_KEY_FALLBACK_PREFIX: &str = "seq:";
+/// `aw.span.id_basis` values: what the span key was derived from.
+const ID_BASIS_TOOL_USE_ID: &str = "tool_use_id";
+const ID_BASIS_RAW_REF: &str = "raw_event_ref";
+const ID_BASIS_POSITION: &str = "position";
+/// Default export: an omitted member of a payload object (`tool_input.<key>`)
+/// is named by its parent and this wildcard only, because the member name is
+/// payload data (an MCP tool's argument names are arbitrary).
+const OMITTED_MEMBER_WILDCARD: &str = ".*";
 
 // FNV-1a parameters (http://www.isthe.com/chongo/tech/comp/fnv/).
 const FNV64_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -239,8 +254,9 @@ pub fn trace_id(session_id: &str) -> String {
 
 /// Deterministic 64-bit span id: FNV-1a-64 over
 /// `aw-otlp-v1 ␟ span ␟ <session id> ␟ <span key>`, as 16 lowercase hex
-/// digits. The key is `session` for the session span and `ref:<raw_event_ref>`
-/// of the span's first recorded event otherwise.
+/// digits. The key is `session` for the session span, `tool:<tool_use_id>`
+/// for a tool span whose events carry one ([`tool_span_key`]), and
+/// `ref:<raw_event_ref>` of the span's first recorded event otherwise.
 pub fn span_id(session_id: &str, span_key: &str) -> String {
     let input = [OTLP_MAPPING_VERSION, "span", session_id, span_key].join(ID_SEPARATOR);
     format!("{:016x}", non_zero_u64(fnv1a64(input.as_bytes())))
@@ -253,6 +269,37 @@ pub fn span_key_for(event: &AgentEvent) -> Option<String> {
         .raw_event_ref
         .as_deref()
         .map(|r| format!("{SPAN_KEY_REF_PREFIX}{r}"))
+}
+
+/// The span key of a tool call with this `tool_use_id`: every recorded event of
+/// the call (and every re-delivery of one) maps to the same span.
+pub fn tool_span_key(tool_use_id: &str) -> String {
+    format!("{SPAN_KEY_TOOL_PREFIX}{tool_use_id}")
+}
+
+/// A span's end, never before its start: `(end, true)` when the recorded end
+/// preceded the start and was clamped to it.
+fn clamp_end(start_ms: i64, end_ms: i64) -> (i64, bool) {
+    if end_ms < start_ms {
+        (start_ms, true)
+    } else {
+        (end_ms, false)
+    }
+}
+
+/// Collapse payload-derived member names in an omitted-field list
+/// (`tool_input.<key>` → `tool_input.*`), keeping top-level field names.
+fn collapse_omitted(fields: Vec<String>) -> Vec<String> {
+    let mut collapsed: Vec<String> = fields
+        .into_iter()
+        .map(|field| match field.split_once('.') {
+            Some((parent, _)) => format!("{parent}{OMITTED_MEMBER_WILDCARD}"),
+            None => field,
+        })
+        .collect();
+    collapsed.sort();
+    collapsed.dedup();
+    collapsed
 }
 
 fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -421,8 +468,15 @@ struct Builder<'a> {
     current_agent: HashMap<String, usize>,
     /// Subagent spans per `agent_id` still waiting for a `SubagentStop`.
     open_agents: HashMap<String, VecDeque<usize>>,
-    /// Tool span per `tool_use_id`, for attaching a `PermissionDenied`.
+    /// Start time (ms) of each span in `spans`, for clamping a later end.
+    starts: Vec<i64>,
+    /// Tool span per `tool_use_id`: later events of the same call (a
+    /// re-delivered hook) fold into it, and a `PermissionDenied` attaches to it.
     tool_spans: HashMap<String, usize>,
+    /// `raw_event_ref`s already cited by each tool span.
+    tool_refs: HashMap<usize, HashSet<String>>,
+    /// Folded duplicate events per tool span.
+    duplicate_counts: HashMap<usize, i64>,
     /// Counter for events without a `raw_event_ref`.
     fallback_seq: usize,
 }
@@ -438,7 +492,10 @@ impl<'a> Builder<'a> {
             session_events: Vec::new(),
             current_agent: HashMap::new(),
             open_agents: HashMap::new(),
+            starts: Vec::new(),
             tool_spans: HashMap::new(),
+            tool_refs: HashMap::new(),
+            duplicate_counts: HashMap::new(),
             fallback_seq: 0,
         }
     }
@@ -455,17 +512,25 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Span key and whether it came from a `raw_event_ref`.
-    fn key(&mut self, event: &AgentEvent) -> (String, bool) {
+    /// Span key and its basis: the event's `raw_event_ref`, else its position.
+    fn key(&mut self, event: &AgentEvent) -> (String, &'static str) {
         match span_key_for(event) {
-            Some(key) => (key, true),
+            Some(key) => (key, ID_BASIS_RAW_REF),
             None => {
                 self.fallback_seq += 1;
                 (
                     format!("{SPAN_KEY_FALLBACK_PREFIX}{}", self.fallback_seq),
-                    false,
+                    ID_BASIS_POSITION,
                 )
             }
+        }
+    }
+
+    /// Tool span key: the call's `tool_use_id` when recorded, else [`Self::key`].
+    fn tool_key(&mut self, event: &AgentEvent) -> (String, &'static str) {
+        match str_field(event, FIELD_TOOL_USE_ID) {
+            Some(id) => (tool_span_key(id), ID_BASIS_TOOL_USE_ID),
+            None => self.key(event),
         }
     }
 
@@ -492,10 +557,13 @@ impl<'a> Builder<'a> {
             &format!("aw.capture.profile{suffix}"),
             capture::capture_profile_marker(&event.payload),
         );
-        attrs.strs(
-            &format!("aw.capture.omitted{suffix}"),
-            &capture::omitted_fields(&event.payload),
-        );
+        let omitted = capture::omitted_fields(&event.payload);
+        let omitted = if self.full {
+            omitted
+        } else {
+            collapse_omitted(omitted)
+        };
+        attrs.strs(&format!("aw.capture.omitted{suffix}"), &omitted);
     }
 
     /// Parent span for an event: the current subagent span of the `agent_id`
@@ -509,10 +577,16 @@ impl<'a> Builder<'a> {
 
     fn tool_span(&mut self, entry: &TimelineEntry) {
         let call = &entry.call;
+        let existing =
+            str_field(call, FIELD_TOOL_USE_ID).and_then(|id| self.tool_spans.get(id).copied());
+        if let Some(idx) = existing {
+            self.fold_duplicate(idx, entry);
+            return;
+        }
         let orphan_result = call.kind != EventKind::ToolCall;
         let end_event = entry.result.as_ref();
         let status = entry.tool_status.unwrap_or(ToolStatus::NoResult);
-        let (key, keyed_by_ref) = self.key(call);
+        let (key, id_basis) = self.tool_key(call);
         let (parent, parent_basis) = self.parent_of(call);
         let tool_name = str_field(call, FIELD_TOOL_NAME);
 
@@ -528,7 +602,7 @@ impl<'a> Builder<'a> {
         attrs.str("aw.parent.basis", parent_basis);
         attrs.bool("aw.span.start_observed", !orphan_result);
         attrs.bool("aw.span.end_observed", orphan_result || end_event.is_some());
-        attrs.bool("aw.span.id_from_raw_ref", keyed_by_ref);
+        attrs.str("aw.span.id_basis", id_basis);
         if let Some(ms) = entry.duration_ms {
             attrs.int("aw.tool.reported_duration_ms", ms);
         }
@@ -548,17 +622,71 @@ impl<'a> Builder<'a> {
             Some(tool) => format!("{OP_EXECUTE_TOOL} {tool}"),
             None => OP_EXECUTE_TOOL.to_string(),
         };
-        let end_ts = end_event.map_or(call.ts, |e| e.ts);
-        let span = self.span(key, Some(parent), name, (call.ts, end_ts), attrs, error);
-        if let Some(id) = str_field(call, FIELD_TOOL_USE_ID) {
-            self.tool_spans.entry(id.to_string()).or_insert(span);
+        let (end_ts, clamped) = clamp_end(call.ts, end_event.map_or(call.ts, |e| e.ts));
+        if clamped {
+            attrs.bool("aw.span.time_order_anomaly", true);
         }
+        let span = self.span(key, Some(parent), name, (call.ts, end_ts), attrs, error);
+        let cited = std::iter::once(call)
+            .chain(end_event)
+            .filter_map(|e| e.raw_event_ref.clone())
+            .collect();
+        self.tool_refs.insert(span, cited);
+        if let Some(id) = str_field(call, FIELD_TOOL_USE_ID) {
+            self.tool_spans.insert(id.to_string(), span);
+        }
+    }
+
+    /// Fold a later timeline entry that shares an existing tool span's
+    /// `tool_use_id` (a re-delivered hook, or a call recorded after its result)
+    /// into that span. Each of its events not yet cited is listed in
+    /// `aw.duplicate_refs` / `aw.duplicate_evidence_refs` and counted in
+    /// `aw.duplicate_count`, so every event is cited exactly once and one call
+    /// never becomes two spans. Folded events change neither the span's times
+    /// nor its outcome; their content is in the canonical record.
+    fn fold_duplicate(&mut self, idx: usize, entry: &TimelineEntry) {
+        let cited = self.tool_refs.entry(idx).or_default();
+        let mut raw_refs = Vec::new();
+        let mut evidence_refs = Vec::new();
+        let mut folded = 0_i64;
+        // A paired result is always the first result of this `tool_use_id`,
+        // which the span already cites; only an uncited ref is new.
+        // An event without a ref cannot be told apart, so only the entry's own
+        // call is counted then.
+        let events = std::iter::once((&entry.call, true))
+            .chain(entry.result.as_ref().map(|result| (result, false)));
+        for (event, is_call) in events {
+            match event.raw_event_ref.as_deref() {
+                Some(raw) if cited.insert(raw.to_string()) => {
+                    raw_refs.push(raw.to_string());
+                    evidence_refs.extend(citations::event_ref(self.session_id, Some(raw)));
+                    folded += 1;
+                }
+                Some(_) => {}
+                None if is_call => folded += 1,
+                None => {}
+            }
+        }
+        if folded == 0 {
+            return;
+        }
+        let count = self.duplicate_counts.entry(idx).or_default();
+        *count += folded;
+        let count = *count;
+        let span = &mut self.spans[idx];
+        append_strs(span, "aw.duplicate_refs", raw_refs);
+        append_strs(span, "aw.duplicate_evidence_refs", evidence_refs);
+        upsert_attr(
+            span,
+            "aw.duplicate_count",
+            AnyValue::IntValue(count.to_string()),
+        );
     }
 
     fn open_agent(&mut self, start: &AgentEvent) {
         let agent_id = str_field(start, FIELD_AGENT_ID).map(str::to_owned);
         let agent_type = str_field(start, FIELD_AGENT_TYPE);
-        let (key, keyed_by_ref) = self.key(start);
+        let (key, id_basis) = self.key(start);
         let mut attrs = Attrs::default();
         attrs.str("gen_ai.operation.name", OP_INVOKE_AGENT);
         attrs.opt_str("gen_ai.agent.name", agent_type);
@@ -569,7 +697,7 @@ impl<'a> Builder<'a> {
         attrs.str("aw.parent.basis", "session_id");
         attrs.bool("aw.span.start_observed", true);
         attrs.bool("aw.span.end_observed", false);
-        attrs.bool("aw.span.id_from_raw_ref", keyed_by_ref);
+        attrs.str("aw.span.id_basis", id_basis);
         self.evidence(&mut attrs, start, "");
         if self.full {
             attrs.str("aw.payload", json_text(&start.payload));
@@ -601,8 +729,12 @@ impl<'a> Builder<'a> {
         if self.full {
             attrs.str("aw.payload.end", json_text(&stop.payload));
         }
+        let (end_ts, clamped) = clamp_end(self.starts[idx], stop.ts);
+        if clamped {
+            attrs.bool("aw.span.time_order_anomaly", true);
+        }
         let span = &mut self.spans[idx];
-        span.end_time_unix_nano = nanos(stop.ts);
+        span.end_time_unix_nano = nanos(end_ts);
         set_attr(
             span,
             "aw.outcome",
@@ -678,6 +810,7 @@ impl<'a> Builder<'a> {
         attrs: Attrs,
         error: bool,
     ) -> usize {
+        self.starts.push(start_ms);
         self.spans.push(Span {
             trace_id: self.trace_id.clone(),
             span_id: span_id(self.session_id, &key),
@@ -756,6 +889,37 @@ fn set_attr(span: &mut Span, key: &str, value: AnyValue) {
     }
 }
 
+/// Replace an attribute's value, or append the attribute when it is absent.
+fn upsert_attr(span: &mut Span, key: &str, value: AnyValue) {
+    match span.attributes.iter_mut().find(|kv| kv.key == key) {
+        Some(kv) => kv.value = value,
+        None => span.attributes.push(KeyValue {
+            key: key.to_string(),
+            value,
+        }),
+    }
+}
+
+/// Append strings to a string-array attribute, creating it when absent.
+fn append_strs(span: &mut Span, key: &str, values: Vec<String>) {
+    if values.is_empty() {
+        return;
+    }
+    let mut values: Vec<AnyValue> = values.into_iter().map(AnyValue::StringValue).collect();
+    if let Some(KeyValue {
+        value: AnyValue::ArrayValue(array),
+        ..
+    }) = span.attributes.iter_mut().find(|kv| kv.key == key)
+    {
+        array.values.append(&mut values);
+        return;
+    }
+    span.attributes.push(KeyValue {
+        key: key.to_string(),
+        value: AnyValue::ArrayValue(ArrayValue { values }),
+    });
+}
+
 /// Serialize as one compact OTLP/JSON line with a trailing newline: a valid
 /// line of the OTLP file-exporter (JSON Lines) format.
 pub fn to_otlp_json_line(traces: &TracesData) -> Result<String> {
@@ -831,11 +995,29 @@ mod tests {
         let spans = &build_traces("s1", &read, false).resource_spans[0].scope_spans[0].spans;
         assert_eq!(spans.len(), 3);
         assert_ne!(spans[1].span_id, spans[2].span_id);
-        let flag = spans[1]
+        let basis = spans[1]
             .attributes
             .iter()
-            .find(|kv| kv.key == "aw.span.id_from_raw_ref")
+            .find(|kv| kv.key == "aw.span.id_basis")
             .unwrap();
-        assert_eq!(flag.value, AnyValue::BoolValue(false));
+        assert_eq!(basis.value, AnyValue::StringValue(ID_BASIS_POSITION.into()));
+    }
+
+    #[test]
+    fn omitted_member_names_collapse_to_their_parent() {
+        let collapsed = collapse_omitted(vec![
+            "prompt".into(),
+            "tool_input.AW_CANARY_KEY".into(),
+            "tool_input.command".into(),
+            "tool_response".into(),
+        ]);
+        assert_eq!(collapsed, vec!["prompt", "tool_input.*", "tool_response"]);
+    }
+
+    #[test]
+    fn a_recorded_end_before_the_start_is_clamped_and_flagged() {
+        assert_eq!(clamp_end(2_000, 1_000), (2_000, true));
+        assert_eq!(clamp_end(1_000, 2_000), (2_000, false));
+        assert_eq!(clamp_end(1_000, 1_000), (1_000, false));
     }
 }
