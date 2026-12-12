@@ -110,6 +110,10 @@ pub struct RawRecord {
     pub raw: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omitted_fields: Vec<String>,
+    /// Versioned capture-profile marker (e.g. `minimal-v1`) when the record was
+    /// minimized (issue #98). Absent on full-profile and pre-#98 records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<String>,
 }
 
 /// Result of reading a session's event log.
@@ -180,6 +184,18 @@ impl SessionStore {
         }
     }
 
+    /// The sessions root this store reads and writes.
+    pub fn sessions_root(&self) -> &Path {
+        &self.sessions_root
+    }
+
+    /// Validated directory path of a session (it may not exist). Used by
+    /// retention accounting; an unsafe id is rejected, never joined.
+    pub fn session_path(&self, session_id: &str) -> Result<PathBuf, StoreError> {
+        validate_session_id(session_id)?;
+        Ok(self.session_dir(session_id))
+    }
+
     /// Directory for a given session. `session_id` must already be validated by
     /// [`validate_session_id`].
     fn session_dir(&self, session_id: &str) -> PathBuf {
@@ -205,7 +221,7 @@ impl SessionStore {
     ) -> Result<SessionWriter, StoreError> {
         validate_session_id(session_id)?;
         let dir = self.session_dir(session_id);
-        fs::create_dir_all(&dir).map_err(|e| StoreError::io(&dir, e))?;
+        create_private_dir_all(&dir)?;
 
         let meta_path = dir.join(META_FILE);
         if !meta_path.exists() {
@@ -216,22 +232,14 @@ impl SessionStore {
                 agent,
             };
             let json = serde_json::to_string_pretty(&meta)?;
-            fs::write(&meta_path, json).map_err(|e| StoreError::io(&meta_path, e))?;
+            write_private_file(&meta_path, json.as_bytes())?;
         }
 
         let events_path = dir.join(EVENTS_FILE);
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&events_path)
-            .map_err(|e| StoreError::io(&events_path, e))?;
+        let file = open_private_append(&events_path)?;
 
         let raw_path = dir.join(RAW_FILE);
-        let raw_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&raw_path)
-            .map_err(|e| StoreError::io(&raw_path, e))?;
+        let raw_file = open_private_append(&raw_path)?;
 
         Ok(SessionWriter {
             events_path,
@@ -337,12 +345,12 @@ impl SessionStore {
     pub fn write_usage(&self, usage: &SessionUsage) -> Result<(), StoreError> {
         validate_session_id(&usage.session)?;
         let dir = self.session_dir(&usage.session);
-        fs::create_dir_all(&dir).map_err(|e| StoreError::io(&dir, e))?;
+        create_private_dir_all(&dir)?;
 
         let tmp_path = dir.join(USAGE_TMP_FILE);
         let final_path = dir.join(USAGE_FILE);
         let json = serde_json::to_string_pretty(usage)?;
-        fs::write(&tmp_path, json).map_err(|e| StoreError::io(&tmp_path, e))?;
+        write_private_file(&tmp_path, json.as_bytes())?;
         fs::rename(&tmp_path, &final_path).map_err(|e| StoreError::io(&final_path, e))?;
         Ok(())
     }
@@ -390,9 +398,9 @@ impl SessionStore {
         let dir = self.session_dir(session_id);
         let tmp_path = dir.join(format!("{SUMMARY_TMP_PREFIX}{}", std::process::id()));
         let final_path = dir.join(SUMMARY_FILE);
-        if let Err(e) = fs::write(&tmp_path, bytes) {
+        if let Err(e) = write_private_file(&tmp_path, bytes) {
             let _ = fs::remove_file(&tmp_path);
-            return Err(StoreError::io(&tmp_path, e));
+            return Err(e);
         }
         if let Err(e) = fs::rename(&tmp_path, &final_path) {
             let _ = fs::remove_file(&tmp_path);
@@ -411,6 +419,63 @@ impl SessionStore {
             Err(e) => Err(StoreError::io(&path, e)),
         }
     }
+}
+
+/// Owner-only mode for directories the store creates (issue #98).
+#[cfg(unix)]
+const PRIVATE_DIR_MODE: u32 = 0o700;
+/// Owner-only mode for files the store creates (issue #98).
+#[cfg(unix)]
+const PRIVATE_FILE_MODE: u32 = 0o600;
+
+/// Create `dir` and any missing parents. On Unix, directories created here are
+/// owner-only (`0700`); directories that already exist keep their mode, so
+/// existing user data is never re-permissioned silently. Elsewhere this is a
+/// plain `create_dir_all`.
+pub fn create_private_dir_all(dir: &Path) -> Result<(), StoreError> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(PRIVATE_DIR_MODE);
+    }
+    builder.create(dir).map_err(|e| StoreError::io(dir, e))
+}
+
+/// Options that create a file owner-only (`0600`) on Unix. The mode applies
+/// only when the file is created; an existing file keeps its mode.
+fn private_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(PRIVATE_FILE_MODE);
+    }
+    options
+}
+
+/// Open `path` for appending, creating it owner-only if absent.
+fn open_private_append(path: &Path) -> Result<File, StoreError> {
+    private_options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| StoreError::io(path, e))
+}
+
+/// Write (create or truncate) `path` with `bytes`, creating it owner-only if
+/// absent. Callers that need atomic replacement write a temp sibling with this
+/// and rename it, so the replacement carries the private mode.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let mut file = private_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| StoreError::io(path, e))?;
+    file.write_all(bytes).map_err(|e| StoreError::io(path, e))?;
+    file.flush().map_err(|e| StoreError::io(path, e))
 }
 
 /// Fingerprint one file: length, mtime, and an FNV-1a hash of its tail.
@@ -717,6 +782,7 @@ mod tests {
             session: "sess-raw".to_string(),
             raw_ref: "raw-0".to_string(),
             omitted_fields: Vec::new(),
+            capture: None,
             raw: "{\"a\":1,\n\"b\":\"x\\ny\"}".to_string(),
         };
         writer.append_raw(&rec).unwrap();
@@ -746,6 +812,7 @@ mod tests {
             session: "sess-raw-bad".to_string(),
             raw_ref: "raw-0".to_string(),
             omitted_fields: Vec::new(),
+            capture: None,
             raw: "{}".to_string(),
         };
         writer.append_raw(&rec).unwrap();
@@ -892,6 +959,7 @@ mod tests {
                 session: "legacy".to_string(),
                 raw_ref: "raw-0".to_string(),
                 omitted_fields: Vec::new(),
+                capture: None,
                 raw: r#"{"transcript_path":"/home/user/.codex/sessions/example.jsonl"}"#
                     .to_string(),
             })

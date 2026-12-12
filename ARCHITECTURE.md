@@ -32,7 +32,9 @@ The store keeps `events.jsonl` (one `AgentEvent` per line, schema v1) next to
 caches the per-session metrics `digest` needs; it is rebuilt from `events.jsonl`
 whenever its version or the source logs' fingerprint (length, mtime, tail hash)
 no longer match, so it is never authoritative (#87). This is local storage, not
-an independently protected or immutable audit ledger.
+an independently protected or immutable audit ledger. Under the opt-in `minimal`
+capture profile both logs keep allowlisted metadata only and label every
+omission ([ADR-0007](docs/adr/0007-capture-profiles-retention-export.md)).
 
 Two properties are load-bearing:
 
@@ -53,6 +55,8 @@ crates/
     src/store.rs        # append-only JSONL store; corrupt lines skipped AND counted
     src/clock.rs        # injectable Clock (SystemClock / FixedClock) — no wall-clock in pure paths
     src/hooks.rs        # pure normalizer: hook payload -> AgentEvent
+    src/capture.rs      # capture profiles (full / minimal) + versioned metadata allowlist
+    src/retention.rs    # store accounting + crash-safe session removal (rename to trash, delete)
     src/receiver.rs     # ingest orchestration: raw + normalized together
     src/selector.rs     # @last / @N / @project: / @live: / id-prefix resolution
     src/liveness.rs     # pure "is this session running?" rule (store scan only)
@@ -62,7 +66,10 @@ crates/
     src/skill.rs        # /witness skill install (marker-owned file, same contract as init)
     src/statusline.rs   # statusLine segment + wrap/restore install (init --statusline)
     src/backup.rs       # shared timestamped-backup naming for init + skill
-    src/emit.rs         # hook bridge: stdin -> socket, store fallback
+    src/emit.rs         # hook bridge: stdin -> socket, store fallback (direct write for non-full profiles)
+    src/capture.rs      # capture-profile config: env > ~/.agent-witness/config.json > default full
+    src/prune.rs        # disk usage, dry-run selection, confirmed deletion (never active sessions)
+    src/export.rs       # explicit session export, minimized by default
     src/watch.rs        # unix socket server daemon
     src/ls.rs           # session table (+ --live filter, STATE column)
     src/tui.rs          # timeline view (show), detail pane, follow mode
@@ -114,6 +121,7 @@ runs exactly the same gate.
 | [0003](docs/adr/0003-dev-harness-and-review-accumulation.md) | Issue-driven dev harness; recurring review findings promoted to rules |
 | [0004](docs/adr/0004-distribution-cargo-dist.md) | Distribution via dist (cargo-dist): shell / Homebrew / binstall from one config |
 | [0005](docs/adr/0005-claim-vs-reality-verification.md) | Claim-vs-reality: claim-aware presentation, never claim extraction — evidence beside the final message, no truth verdict (proposed) |
+| [0007](docs/adr/0007-capture-profiles-retention-export.md) | Capture profiles (`full` default, opt-in `minimal`), owner-only new files, deliberate prune, minimized export; threat model (proposed) |
 
 ## Proposed evolution (not implemented)
 

@@ -10,10 +10,12 @@ use agent_witness::init::{self, InitOutcome, InitReport};
 use agent_witness::report::{self, JsonExporter, MarkdownExporter, SessionExporter};
 use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
-use agent_witness::{digest, emit, inventory, ls, paths, pick, summary, top, tui, watch};
+use agent_witness::{
+    capture, digest, emit, export, inventory, ls, paths, pick, prune, summary, top, tui, watch,
+};
 use agent_witness_core::{
-    collect_summaries, resolve, AgentIdentity, AgentName, Clock, SessionStore, SystemClock,
-    DEFAULT_LIVE_WINDOW_MS,
+    collect_summaries, resolve, AgentIdentity, AgentName, CaptureProfile, Clock, SessionStore,
+    SystemClock, DEFAULT_LIVE_WINDOW_MS,
 };
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -66,6 +68,78 @@ enum Command {
     /// print a one-line recording segment for the current session (install it
     /// with `init --statusline`).
     Statusline(StatuslineArgs),
+    /// Show or set the capture profile: `full` (default; payloads stored as
+    /// received) or `minimal` (allowlisted metadata only, content omitted with
+    /// explicit markers). `AGENT_WITNESS_CAPTURE` overrides the setting.
+    Capture(CaptureArgs),
+    /// Show store disk usage and delete old sessions deliberately. Dry run
+    /// unless --yes; sessions inferred active are never deleted; there is no
+    /// automatic purge.
+    Prune(PruneArgs),
+    /// Print one session as JSON for sharing. Content-minimized by default
+    /// (metadata allowlist); --full opts in to everything recorded. Writes to
+    /// stdout only; nothing is uploaded.
+    Export(ExportArgs),
+}
+
+/// Arguments for `agent-witness capture`.
+#[derive(Debug, Args)]
+struct CaptureArgs {
+    /// Profile to store in ~/.agent-witness/config.json. Omit to show the
+    /// effective profile and where it comes from.
+    #[arg(value_enum)]
+    profile: Option<ProfileArg>,
+    /// Emit the effective profile as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum ProfileArg {
+    Full,
+    Minimal,
+}
+
+impl From<ProfileArg> for CaptureProfile {
+    fn from(value: ProfileArg) -> Self {
+        match value {
+            ProfileArg::Full => Self::Full,
+            ProfileArg::Minimal => Self::Minimal,
+        }
+    }
+}
+
+/// Arguments for `agent-witness prune`.
+#[derive(Debug, Args)]
+struct PruneArgs {
+    /// Select sessions whose last activity is older than this (e.g. `30d`,
+    /// `12w`, `48h`). Omit to only show disk usage.
+    #[arg(long, value_name = "AGE")]
+    older_than: Option<String>,
+    /// Actually delete the selection (and purge leftovers of an interrupted
+    /// prune). Without it, nothing is deleted.
+    #[arg(long)]
+    yes: bool,
+    /// Liveness recency window in seconds; sessions inferred active within it
+    /// (or waiting) are never deleted.
+    #[arg(long, default_value_t = DEFAULT_WINDOW_SECS)]
+    window: u64,
+    /// Emit the plan (and outcome) as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+/// Arguments for `agent-witness export`.
+#[derive(Debug, Args)]
+struct ExportArgs {
+    /// Session selector (id prefix, `@last`, `@2`, `@project:<sub>`,
+    /// `@live:<n>`). Omit for the latest session for this directory.
+    session: Option<String>,
+    /// Include everything recorded (full event payloads and raw source
+    /// records). Can contain prompts, commands, file contents, tool output,
+    /// final messages and secrets; inspect before sharing.
+    #[arg(long)]
+    full: bool,
 }
 
 /// Arguments for `agent-witness statusline`.
@@ -277,24 +351,37 @@ async fn main() -> Result<()> {
             let paths = paths::resolve()?;
             let mut payload = String::new();
             tokio::io::stdin().read_to_string(&mut payload).await?;
-            emit::run_emit_with_agent(
+            let resolved = capture::resolve_from_env(&paths.app_home);
+            if let Some(warning) = &resolved.warning {
+                eprintln!("agent-witness: {warning}");
+            }
+            emit::run_emit_with_profile(
                 &paths.socket,
                 &paths.sessions_root,
                 payload,
                 !args.transcript.no_transcript,
                 args.agent
                     .map(|name| AgentIdentity::configured(name.into())),
+                resolved.profile,
             )
             .await?;
         }
         Command::Watch(args) => {
             let paths = paths::resolve()?;
             let clock: Arc<dyn Clock + Send + Sync> = Arc::new(SystemClock);
-            watch::run_watch(
+            let app_home = paths.app_home.clone();
+            watch::run_watch_with_profile(
                 &paths.socket,
                 &paths.sessions_root,
                 clock,
                 !args.no_transcript,
+                move || {
+                    let resolved = capture::resolve_from_env(&app_home);
+                    if let Some(warning) = &resolved.warning {
+                        eprintln!("agent-witness watch: {warning}");
+                    }
+                    resolved.profile
+                },
                 async {
                     let _ = tokio::signal::ctrl_c().await;
                 },
@@ -434,8 +521,103 @@ async fn main() -> Result<()> {
             };
             print!("{rendered}");
         }
+        Command::Capture(args) => run_capture(&args)?,
+        Command::Prune(args) => run_prune(&args)?,
+        Command::Export(args) => {
+            let paths = paths::resolve()?;
+            let store = SessionStore::new(&paths.sessions_root);
+            let session = resolve_session(&store, args.session.as_deref())?;
+            let export = export::build_export(&store, &session, args.full)?;
+            if args.full {
+                eprintln!(
+                    "agent-witness: --full export includes everything recorded; \
+                     inspect it before sharing"
+                );
+            }
+            print!("{}", export::to_json(&export)?);
+        }
     }
 
+    Ok(())
+}
+
+/// `agent-witness capture [full|minimal]`: show or persist the profile.
+fn run_capture(args: &CaptureArgs) -> Result<()> {
+    let paths = paths::resolve()?;
+    if let Some(profile) = args.profile {
+        let path = capture::write_profile(&paths.app_home, profile.into())?;
+        println!(
+            "Capture profile set to {} in {}",
+            CaptureProfile::from(profile).label(),
+            path.display()
+        );
+    }
+    let resolved = capture::resolve_from_env(&paths.app_home);
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&resolved)?);
+        return Ok(());
+    }
+    let source = match &resolved.source {
+        capture::ProfileSource::Default => "default; nothing configured".to_string(),
+        capture::ProfileSource::ConfigFile { path } => format!("from {}", path.display()),
+        capture::ProfileSource::Env => format!("from ${}", capture::ENV_CAPTURE),
+    };
+    println!(
+        "Effective capture profile: {} ({source})",
+        resolved.profile.label()
+    );
+    if let Some(warning) = &resolved.warning {
+        println!("Warning: {warning}");
+    }
+    println!("{}", capture::describe(resolved.profile));
+    println!(
+        "Applies to records written from now on; existing records are not rewritten. \
+         With a non-full profile, emit writes to the store directly and never through \
+         the watch daemon."
+    );
+    Ok(())
+}
+
+/// `agent-witness prune`: accounting, dry run, or confirmed deletion.
+fn run_prune(args: &PruneArgs) -> Result<()> {
+    if args.yes && args.older_than.is_none() {
+        anyhow::bail!("--yes needs --older-than <AGE>; refusing to guess what to delete");
+    }
+    let paths = paths::resolve()?;
+    let store = SessionStore::new(&paths.sessions_root);
+    let trash = prune::trash_dir(&paths.app_home);
+    let opts = prune::PruneOptions {
+        older_than_ms: args
+            .older_than
+            .as_deref()
+            .map(|age| {
+                inventory::parse_relative_ms(age).map_err(|_| {
+                    anyhow::anyhow!(
+                        "invalid --older-than value {age:?}: expected a number followed by \
+                         a unit (s, m, h, d, w), e.g. 30d"
+                    )
+                })
+            })
+            .transpose()?,
+        now_ms: SystemClock.now_ms(),
+        window_ms: window_ms(args.window),
+    };
+    let plan = prune::plan(&store, &trash, &opts)?;
+    let outcome = args
+        .yes
+        .then(|| prune::execute(&store, &trash, &plan, &opts));
+    if args.json {
+        let doc = serde_json::json!({ "plan": plan, "dry_run": !args.yes, "outcome": outcome });
+        println!("{}", serde_json::to_string_pretty(&doc)?);
+    } else {
+        print!("{}", prune::render_plan(&plan, args.yes));
+        if let Some(outcome) = &outcome {
+            print!("{}", prune::render_outcome(outcome));
+        }
+    }
+    if outcome.is_some_and(|o| !o.failures.is_empty()) {
+        anyhow::bail!("some sessions could not be deleted; see above");
+    }
     Ok(())
 }
 

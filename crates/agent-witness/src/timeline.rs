@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 
+use agent_witness_core::capture;
 use agent_witness_core::{
     effective_agent, AgentBasis, AgentEvent, AgentIdentity, AgentName, Attribution, EventKind,
     Source,
@@ -222,6 +223,17 @@ fn meta_tag(kind: EventKind) -> String {
     .to_string()
 }
 
+/// Shown where a summary field was omitted by the minimal capture profile, so
+/// an omitted value never reads as an empty one (issue #98).
+pub const OMITTED_BY_CAPTURE: &str = "(omitted by minimal capture)";
+
+/// Whether any `tool_input` member was omitted by the minimal capture profile.
+fn tool_input_omitted(ev: &AgentEvent) -> bool {
+    capture::omitted_fields(&ev.payload)
+        .iter()
+        .any(|field| field == FIELD_TOOL_INPUT || field.starts_with("tool_input."))
+}
+
 /// One-line summary for a tool row: the most informative `tool_input` field.
 fn tool_summary(ev: &AgentEvent) -> String {
     let input = ev.payload.get(FIELD_TOOL_INPUT);
@@ -239,6 +251,9 @@ fn tool_summary(ev: &AgentEvent) -> String {
             return one_line(value);
         }
     }
+    if tool_input_omitted(ev) {
+        return OMITTED_BY_CAPTURE.to_string();
+    }
     String::new()
 }
 
@@ -253,11 +268,11 @@ fn meta_summary(ev: &AgentEvent) -> String {
         EventKind::SubagentStart | EventKind::SubagentStop => "agent_type",
         _ => return String::new(),
     };
-    ev.payload
-        .get(key)
-        .and_then(Value::as_str)
-        .map(one_line)
-        .unwrap_or_default()
+    match ev.payload.get(key).and_then(Value::as_str) {
+        Some(value) => one_line(value),
+        None if capture::is_omitted(&ev.payload, key) => OMITTED_BY_CAPTURE.to_string(),
+        None => String::new(),
+    }
 }
 
 /// Read a string payload field.

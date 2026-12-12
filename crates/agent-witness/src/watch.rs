@@ -18,7 +18,7 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
-use agent_witness_core::{Clock, Receiver, SessionStore};
+use agent_witness_core::{CaptureProfile, Clock, Receiver, SessionStore};
 use anyhow::{Context, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -40,14 +40,42 @@ pub async fn run_watch<F>(
 where
     F: Future<Output = ()>,
 {
+    run_watch_with_profile(
+        socket,
+        sessions_root,
+        clock,
+        transcript_enabled,
+        || CaptureProfile::Full,
+        shutdown,
+    )
+    .await
+}
+
+/// Like [`run_watch`], resolving the capture profile once per payload via
+/// `profile` (issue #98), so a change to the config file applies without a
+/// restart. A newly created socket directory is owner-only and the socket file
+/// is set to `0600` on Unix.
+pub async fn run_watch_with_profile<F, P>(
+    socket: &Path,
+    sessions_root: &Path,
+    clock: Arc<dyn Clock + Send + Sync>,
+    transcript_enabled: bool,
+    profile: P,
+    shutdown: F,
+) -> Result<()>
+where
+    F: Future<Output = ()>,
+    P: Fn() -> CaptureProfile,
+{
     if let Some(parent) = socket.parent() {
-        std::fs::create_dir_all(parent)
+        agent_witness_core::store::create_private_dir_all(parent)
             .with_context(|| format!("creating socket directory {}", parent.display()))?;
     }
     remove_stale_socket(socket)?;
 
     let listener = UnixListener::bind(socket)
         .with_context(|| format!("binding unix socket {}", socket.display()))?;
+    restrict_socket(socket)?;
     let mut receiver = Receiver::new(SessionStore::new(sessions_root));
 
     tokio::pin!(shutdown);
@@ -57,6 +85,7 @@ where
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _addr)) => {
+                        receiver.set_capture_profile(profile());
                         handle_connection(stream, &mut receiver, clock.as_ref(), transcript_enabled).await;
                     }
                     Err(e) => {
@@ -125,6 +154,21 @@ async fn handle_connection(
             receiver.reset_seq_cache();
         }
     }
+}
+
+/// Make the socket file owner-only (Unix). The socket is created by this
+/// process, so this never re-permissions existing user data.
+fn restrict_socket(socket: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        const SOCKET_MODE: u32 = 0o600;
+        std::fs::set_permissions(socket, std::fs::Permissions::from_mode(SOCKET_MODE))
+            .with_context(|| format!("restricting socket {}", socket.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = socket;
+    Ok(())
 }
 
 /// Remove a leftover socket file (e.g. from a crashed daemon) so `bind` can

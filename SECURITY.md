@@ -12,9 +12,15 @@ other fields have been sanitized. Reports can also contain sensitive material.
 Inspect before sharing. A process with the same user's filesystem access may
 alter or delete these records; append-oriented JSONL is not tamper-proof.
 `direct` identifies a source-reported observation, not authenticated authority
-or independently verified side effects. New privacy profiles, retention and
-safe export are planned in #98; documented claims and coverage in #80/#97.
-No future protection is represented as available today.
+or independently verified side effects.
+
+The opt-in `minimal` capture profile (`agent-witness capture minimal`) stores
+allowlisted metadata only; `agent-witness export` is minimized by default; new
+store files are owner-only on Unix; `agent-witness prune` deletes old sessions
+deliberately. These reduce accidental disclosure. They are not a guarantee: an
+allowlist keeps paths and ids that can be sensitive, and they do nothing against
+a process running as your user. Threat model:
+[ADR-0007](docs/adr/0007-capture-profiles-retention-export.md).
 Each claim's evidence level and boundary, and a full data inventory, are in
 [docs/claims.md](docs/claims.md).
 

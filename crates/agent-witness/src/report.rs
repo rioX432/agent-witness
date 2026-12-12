@@ -29,7 +29,8 @@ use crate::claim::{build_claim_vs_reality, ClaimVsReality};
 use crate::file_refs::file_references;
 use crate::flags::{flags_for_command, Flag};
 use crate::timefmt::{format_duration_ms, format_offset_ms, format_utc};
-use crate::timeline::{build_timeline, tool_call_count, TimelineEntry};
+use crate::timeline::{build_timeline, tool_call_count, TimelineEntry, OMITTED_BY_CAPTURE};
+use agent_witness_core::capture;
 
 /// Stable substring guaranteed to appear in every report's observation-scope
 /// disclaimer (markdown body and JSON `disclaimer` array alike). Tests assert on
@@ -40,6 +41,8 @@ pub const OBSERVATION_SCOPE_MARKER: &str = "records only what";
 const FIELD_COMMAND: &str = "command";
 /// Top-level payload field wrapping a tool call's arguments.
 const FIELD_TOOL_INPUT: &str = "tool_input";
+/// Omission-marker name of a minimized Bash command (issue #98).
+const OMITTED_COMMAND_FIELD: &str = "tool_input.command";
 /// Placeholder for an absent scalar value.
 const ABSENT: &str = "-";
 const SCOPE_AGENT_LINE: usize = 0;
@@ -181,6 +184,19 @@ pub fn build_report(
     } else {
         None
     };
+    let mut disclaimer = agent_disclaimer(read.skipped_lines, &scope_agent);
+    let minimized = read
+        .events
+        .iter()
+        .filter(|e| capture::capture_profile_marker(&e.payload).is_some())
+        .count();
+    if minimized > 0 {
+        disclaimer.push(format!(
+            "{minimized} event(s) were recorded with the minimal capture profile: prompts, \
+             commands, tool output and final messages were not stored, so they are absent \
+             here, not empty or unchanged."
+        ));
+    }
     SessionReport {
         agent,
         session_id: session_id.to_string(),
@@ -190,7 +206,7 @@ pub fn build_report(
         touched_files,
         commands,
         timeline,
-        disclaimer: agent_disclaimer(read.skipped_lines, &scope_agent),
+        disclaimer,
     }
 }
 
@@ -222,10 +238,18 @@ fn collect_commands(entries: &[TimelineEntry]) -> Vec<CommandRun> {
         .iter()
         .filter(|e| e.tool_status.is_some())
         .filter_map(|entry| {
-            let command = tool_input_str(&entry.call, FIELD_COMMAND)?;
+            // A command omitted by the minimal capture profile is still a
+            // command run: list it with a placeholder, never drop it (#98).
+            let command = match tool_input_str(&entry.call, FIELD_COMMAND) {
+                Some(command) => one_line(command),
+                None if capture::is_omitted(&entry.call.payload, OMITTED_COMMAND_FIELD) => {
+                    OMITTED_BY_CAPTURE.to_string()
+                }
+                None => return None,
+            };
             Some(CommandRun {
                 agent: entry.agent,
-                command: one_line(command),
+                command,
                 status: entry.tool_status.map(|s| s.json_label()).unwrap_or(ABSENT),
                 duration_ms: entry.duration_ms,
                 attribution: entry.attribution,

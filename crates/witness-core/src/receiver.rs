@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+use crate::capture::{self, CaptureProfile};
 use crate::clock::Clock;
 use crate::event::{EventKind, Source};
 use crate::hooks::{self, NormalizeError, UNKNOWN_SESSION};
@@ -67,6 +68,19 @@ pub struct TranscriptIngested {
 pub struct Receiver {
     store: SessionStore,
     next_seq: HashMap<String, u64>,
+    profile: CaptureProfile,
+}
+
+/// The source record retained for one payload under a capture profile.
+struct Retained {
+    /// What is written to `RawRecord::raw`.
+    raw: String,
+    /// Field names omitted from `raw`, sorted (empty when verbatim).
+    omitted_fields: Vec<String>,
+    /// Versioned profile marker when the payload was minimized.
+    capture: Option<&'static str>,
+    /// The payload was not a JSON object and was dropped whole.
+    dropped_whole: bool,
 }
 
 /// What to do with a payload once its session and validity are decided.
@@ -81,12 +95,29 @@ enum Prepared {
 }
 
 impl Receiver {
-    /// Create a receiver over `store`.
+    /// Create a receiver over `store` using the default (`full`) capture profile.
     pub fn new(store: SessionStore) -> Self {
+        Self::with_capture_profile(store, CaptureProfile::default())
+    }
+
+    /// Create a receiver that persists payloads under `profile` (issue #98).
+    pub fn with_capture_profile(store: SessionStore, profile: CaptureProfile) -> Self {
         Self {
             store,
             next_seq: HashMap::new(),
+            profile,
         }
+    }
+
+    /// Change the capture profile for subsequent ingests (a long-lived daemon
+    /// re-resolves its configuration per payload).
+    pub fn set_capture_profile(&mut self, profile: CaptureProfile) {
+        self.profile = profile;
+    }
+
+    /// The capture profile applied to subsequent ingests.
+    pub fn capture_profile(&self) -> CaptureProfile {
+        self.profile
     }
 
     /// Borrow the underlying store (e.g. for reading back what was written).
@@ -114,15 +145,15 @@ impl Receiver {
         agent: Option<crate::AgentIdentity>,
     ) -> Result<Ingested, IngestError> {
         let ts = clock.now_ms();
-        let mut value = serde_json::from_str::<serde_json::Value>(raw_payload).ok();
-        let omitted_fields = value.as_mut().map(hooks::redact_signal).unwrap_or_default();
-        let retained_raw = match value {
-            Some(value) if !omitted_fields.is_empty() => {
-                serde_json::to_string(&value).map_err(crate::store::StoreError::from)?
-            }
-            _ => raw_payload.to_string(),
+        let retained = retain_source(raw_payload, self.profile)?;
+        // Classify the retained bytes so normalization never sees omitted
+        // content. A payload dropped whole is classified from the original so
+        // its error reason stays accurate (the reason carries no payload text).
+        let prepared = if retained.dropped_whole {
+            prepare(raw_payload)
+        } else {
+            prepare(&retained.raw)
         };
-        let prepared = prepare(&retained_raw);
 
         let session = match &prepared {
             Prepared::Normalize { session, .. } | Prepared::Error { session, .. } => {
@@ -146,14 +177,29 @@ impl Receiver {
         };
 
         event.agent = event.agent.or(agent);
+        if let Some(marker) = retained.capture {
+            // The normalized event names what its source record lost, so no
+            // reader mistakes an absent field for one the hook never sent.
+            let mut omitted = capture::minimize_event(&mut event, marker);
+            omitted.extend(retained.omitted_fields.iter().cloned());
+            omitted.sort();
+            omitted.dedup();
+            if let Some(map) = event.payload.as_object_mut() {
+                map.insert(
+                    capture::FIELD_CAPTURE.to_string(),
+                    capture::capture_marker(marker, &omitted),
+                );
+            }
+        }
 
         let raw_record = RawRecord {
             v: crate::event::SCHEMA_VERSION,
             ts,
             session: session.clone(),
             raw_ref: raw_ref.clone(),
-            raw: retained_raw,
-            omitted_fields,
+            raw: retained.raw,
+            omitted_fields: retained.omitted_fields,
+            capture: retained.capture.map(str::to_owned),
         };
 
         let mut writer = self.store.open_with_agent(&session, ts, event.agent)?;
@@ -212,6 +258,9 @@ impl Receiver {
                 }
                 let mut event = event.clone();
                 event.agent = crate::session_agent(&existing.events);
+                if let Some(marker) = self.profile.marker() {
+                    capture::minimize_event(&mut event, marker);
+                }
                 writer.append(&event)?;
                 appended += 1;
             }
@@ -267,6 +316,52 @@ impl Receiver {
             .max();
         Ok(max_seq.map_or(0, |m| m.saturating_add(1)))
     }
+}
+
+/// Decide what source record to keep for `raw_payload` under `profile`.
+///
+/// `full`: verbatim, except the signal-text omission ([`hooks::redact_signal`]).
+/// `minimal`: the signal omission plus the [`capture`] allowlist; a payload that
+/// is not a JSON object cannot be minimized field by field, so it is dropped
+/// whole and recorded as an empty source with [`capture::OMITTED_WHOLE_PAYLOAD`].
+fn retain_source(raw_payload: &str, profile: CaptureProfile) -> Result<Retained, IngestError> {
+    let mut value = serde_json::from_str::<Value>(raw_payload).ok();
+    let mut omitted_fields = value.as_mut().map(hooks::redact_signal).unwrap_or_default();
+    let Some(marker) = profile.marker() else {
+        let raw = match value {
+            Some(value) if !omitted_fields.is_empty() => {
+                serde_json::to_string(&value).map_err(StoreError::from)?
+            }
+            _ => raw_payload.to_string(),
+        };
+        return Ok(Retained {
+            raw,
+            omitted_fields,
+            capture: None,
+            dropped_whole: false,
+        });
+    };
+    let (raw, dropped_whole) = match value {
+        Some(mut value) if value.is_object() => {
+            omitted_fields.extend(capture::minimize_value(&mut value));
+            omitted_fields.sort();
+            omitted_fields.dedup();
+            (
+                serde_json::to_string(&value).map_err(StoreError::from)?,
+                false,
+            )
+        }
+        _ => {
+            omitted_fields = vec![capture::OMITTED_WHOLE_PAYLOAD.to_string()];
+            (String::new(), true)
+        }
+    };
+    Ok(Retained {
+        raw,
+        omitted_fields,
+        capture: Some(marker),
+        dropped_whole,
+    })
 }
 
 /// Classify a raw payload into a normalization target or an error, choosing the
@@ -395,6 +490,7 @@ mod tests {
                     session: "s1".to_string(),
                     raw_ref: format!("raw-{seq}"),
                     omitted_fields: Vec::new(),
+                    capture: None,
                     raw: "{}".to_string(),
                 })
                 .unwrap();

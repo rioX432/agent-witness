@@ -18,6 +18,9 @@ const SESSIONS_DIR: &str = "sessions";
 /// Resolved runtime paths.
 #[derive(Debug, Clone)]
 pub struct Paths {
+    /// App home (`~/.agent-witness`): holds the store, `config.json` and the
+    /// prune trash directory.
+    pub app_home: PathBuf,
     /// Unix socket the `emit` bridge connects to and `watch` binds.
     pub socket: PathBuf,
     /// Root directory of the JSONL session store.
@@ -36,10 +39,11 @@ pub fn resolve() -> Result<Paths> {
 
     let socket_dir = match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir).join(APP_NAME),
-        _ => app_home,
+        _ => app_home.clone(),
     };
 
     Ok(Paths {
+        app_home,
         socket: socket_dir.join(SOCKET_FILE),
         sessions_root,
     })
