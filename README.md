@@ -313,7 +313,10 @@ agent layer, never the CLI (see NON-GOALS.md).
   the digest runs*, and is marked "inferred (as of now)": a checkout that was
   moved or removed since the session falls back to its recorded cwd. Branches are
   not used, because hooks do not record them. A task is a checkout, not a unit
-  of work: two pieces of work done in the same checkout share one task. The
+  of work: two pieces of work done in the same checkout share one task (when
+  two agents ran in one checkout, each agent's sessions are listed, and counted,
+  as a separate task). Worktrees of a bare repository group under it too (via
+  git's `commondir`). The
   JSON keeps the old per-cwd `projects` list next to the new `repositories` list.
 
 ## Install

@@ -69,6 +69,8 @@ const SECS_PER_DAY: i64 = 86_400;
 const WEEK_LOOKBACK_DAYS: i64 = 6;
 /// Zone label of the default window time base.
 const UTC_LABEL: &str = "UTC";
+/// Label for a system time zone that has no IANA name.
+const UNNAMED_LOCAL_ZONE_LABEL: &str = "local (no IANA name)";
 /// Local bound format: civil date and time plus the UTC offset in effect.
 const LOCAL_TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %:z";
 
@@ -153,8 +155,12 @@ impl ZoneContext {
 
     /// A named IANA zone (`Asia/Tokyo`). Errors for an unknown name.
     pub fn named(name: &str) -> Result<Self> {
-        let tz = TimeZone::get(name)
-            .map_err(|e| anyhow!("unknown time zone `{name}` (expected an IANA name): {e}"))?;
+        let tz = TimeZone::get(name).map_err(|e| {
+            anyhow!(
+                "unknown time zone `{name}` (expected an IANA name; is the system time \
+                     zone database installed?): {e}"
+            )
+        })?;
         let label = tz.iana_name().unwrap_or(name).to_string();
         Ok(Self { tz, label })
     }
@@ -167,7 +173,7 @@ impl ZoneContext {
         let label = tz
             .iana_name()
             .map(str::to_string)
-            .unwrap_or_else(|| "local (no IANA name)".to_string());
+            .unwrap_or_else(|| UNNAMED_LOCAL_ZONE_LABEL.to_string());
         Ok(Self { tz, label })
     }
 
@@ -584,12 +590,7 @@ pub fn resolve_repositories(sessions: &[DigestSession]) -> BTreeMap<String, Repo
 /// Pure fallback for a cwd absent from the resolution map: the recorded-path
 /// rule only, else the cwd itself. Touches no filesystem.
 fn resolve_without_fs(cwd: &str) -> RepoResolution {
-    repo::resolve_from_path(cwd).unwrap_or_else(|| RepoResolution {
-        repo_path: cwd.trim_end_matches('/').to_string(),
-        task_path: cwd.trim_end_matches('/').to_string(),
-        basis: RepoBasis::RecordedCwd,
-        inferred_as_of_now: false,
-    })
+    repo::resolve_from_path(cwd).unwrap_or_else(|| RepoResolution::recorded_cwd(cwd))
 }
 
 /// Read every session's inputs from the store (I/O boundary only).
@@ -1894,7 +1895,9 @@ mod tests {
         assert!(md.contains("### app (`/w/app`) — 5 session(s)"));
         assert!(md.contains("#### a1 (`/w/app/.claude/worktrees/a1`)"));
         assert!(md.contains("- Grouping basis: Claude Code worktree path in the recorded cwd\n"));
-        assert!(md.contains("- Grouping basis: `.git` directory — inferred (as of now)"));
+        assert!(md.contains(
+            "- Grouping basis: `.git` directory or non-worktree `.git` file — inferred (as of now)"
+        ));
         assert!(md.contains("- Grouping basis: git worktree `.git` file — inferred (as of now)"));
         assert!(md.contains("- Grouping basis: no cwd observed"));
         assert!(md.contains("- Repositories: 2 (5 task(s))"));

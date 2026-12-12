@@ -84,7 +84,11 @@ one step from the primary evidence.
 The factual half below was **produced for real** by `agent-witness digest --week`
 from a small, synthetic-by-construction store (placeholder projects `acme-web` /
 `data-pipeline`, invented sessions and token counts — no real paths or secrets).
-It is the deterministic CLI output the scheduled agent starts from:
+It is the deterministic CLI output the scheduled agent starts from. The sample
+predates later digest changes (wall-span duration wording, test-command counts,
+and the #88 repository → task layout, where `## Projects` became
+`## Repositories` with one `####` section per task and its grouping basis); the
+numbers are from that run:
 
 ```text
 # Delegation digest

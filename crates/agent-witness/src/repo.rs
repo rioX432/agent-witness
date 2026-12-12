@@ -17,13 +17,16 @@
 //!    belongs to the repository ahead of the marker, task `<id>`. Derived from
 //!    the recorded path string alone, so it is not "as of now".
 //! 2. **git worktree `.git` file** — walking up from the cwd, a `.git` FILE whose
-//!    `gitdir:` points at `<repo>/.git/worktrees/<name>` belongs to `<repo>`;
-//!    the directory holding the `.git` file is the task.
+//!    `gitdir:` points at a linked worktree's admin dir belongs to the
+//!    repository owning git's common dir (read from that admin dir's
+//!    `commondir`; the parent of a `.git` common dir, or a bare repository's
+//!    dir itself); the directory holding the `.git` file is the task.
 //! 3. **`.git` directory / other `.git` file** — the directory holding it is
 //!    both the repository and the task (a main checkout, or a submodule).
-//! 4. **Recorded cwd** — nothing resolved now (no repository, or the path is
-//!    gone): the cwd itself is the repository and the task, so a removed
-//!    worktree stays its own group instead of being guessed into another.
+//! 4. **Recorded cwd** — nothing resolved now: the recorded cwd is relative,
+//!    no longer exists, or has no repository above it. The cwd itself is the
+//!    repository and the task, so a removed worktree stays its own group
+//!    instead of being guessed into an enclosing repository.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,9 +39,13 @@ const CLAUDE_WORKTREE_MARKER: &str = "/.claude/worktrees/";
 const DOT_GIT: &str = ".git";
 /// Prefix of the single line in a linked worktree's `.git` file.
 const GITDIR_PREFIX: &str = "gitdir:";
-/// Path segment between a repository's git dir and a linked worktree's name.
+/// Path segment between a repository's git dir and a linked worktree's name,
+/// used when the worktree's admin dir has no readable `commondir`.
 const GIT_WORKTREES_SEGMENT: &str = "/.git/worktrees/";
-/// Path separator. Recorded cwds are POSIX paths (hook payloads, macOS/Linux).
+/// File in a linked worktree's admin dir naming git's common dir.
+const COMMONDIR_FILE: &str = "commondir";
+/// Path separator. Recorded cwds are POSIX paths (hook payloads, macOS/Linux);
+/// on Windows, rules 2-3 are best effort.
 const SEP: char = '/';
 
 /// Which rule resolved a cwd. Serialized `snake_case`.
@@ -61,7 +68,7 @@ impl RepoBasis {
         match self {
             RepoBasis::ClaudeWorktreePath => "Claude Code worktree path in the recorded cwd",
             RepoBasis::GitWorktreeFile => "git worktree `.git` file",
-            RepoBasis::GitDir => "`.git` directory",
+            RepoBasis::GitDir => "`.git` directory or non-worktree `.git` file",
             RepoBasis::RecordedCwd => "recorded cwd (no repository found now)",
         }
     }
@@ -83,7 +90,7 @@ pub struct RepoResolution {
 
 impl RepoResolution {
     /// Grouping by the recorded cwd itself (rule 4).
-    fn recorded_cwd(cwd: &str) -> Self {
+    pub(crate) fn recorded_cwd(cwd: &str) -> Self {
         let path = trim_sep(cwd).to_string();
         Self {
             repo_path: path.clone(),
@@ -117,6 +124,11 @@ pub fn resolve(cwd: &str) -> RepoResolution {
         return found;
     }
     let start = Path::new(trim_sep(cwd));
+    // A relative cwd would resolve against the digest's own working directory,
+    // and a vanished one against whatever repository encloses it now.
+    if !start.is_absolute() || fs::metadata(start).is_err() {
+        return RepoResolution::recorded_cwd(cwd);
+    }
     for dir in start.ancestors() {
         let marker = dir.join(DOT_GIT);
         let Ok(meta) = fs::metadata(&marker) else {
@@ -144,21 +156,40 @@ pub fn resolve(cwd: &str) -> RepoResolution {
 }
 
 /// The repository owning a linked worktree, from its `.git` file's `gitdir:`
-/// line, when that line points into `<repo>/.git/worktrees/`.
+/// line. The admin dir's `commondir` names git's common dir; the repository is
+/// that dir's parent when it is a `.git` dir, else the (bare) common dir itself.
+/// Without a readable `commondir`, a `gitdir:` pointing into
+/// `<repo>/.git/worktrees/` still names `<repo>`. Anything else (a submodule's
+/// `.git` file) is not a worktree link.
 fn worktree_owner(checkout: &Path, dot_git_file: &Path) -> Option<String> {
     let content = fs::read_to_string(dot_git_file).ok()?;
     let target = content
         .lines()
         .find_map(|line| line.strip_prefix(GITDIR_PREFIX))?
         .trim();
-    let target: PathBuf = if Path::new(target).is_absolute() {
-        PathBuf::from(target)
-    } else {
-        checkout.join(target)
-    };
-    let target = path_string(&normalize_lexically(&target));
+    let admin_dir = normalize_lexically(&join_relative(checkout, target));
+    if let Ok(common) = fs::read_to_string(admin_dir.join(COMMONDIR_FILE)) {
+        let common = normalize_lexically(&join_relative(&admin_dir, common.trim()));
+        let repo = if common.file_name().is_some_and(|name| name == DOT_GIT) {
+            common.parent()?.to_path_buf()
+        } else {
+            common
+        };
+        let repo = path_string(&repo);
+        return (!repo.is_empty()).then_some(repo);
+    }
+    let target = path_string(&admin_dir);
     let (repo, _) = target.split_once(GIT_WORKTREES_SEGMENT)?;
     (!repo.is_empty()).then(|| repo.to_string())
+}
+
+/// `path` itself when absolute, else `path` resolved against `base`.
+fn join_relative(base: &Path, path: &str) -> PathBuf {
+    if Path::new(path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        base.join(path)
+    }
 }
 
 /// Display name for a repository or task path: its last component.
@@ -292,6 +323,62 @@ mod tests {
         assert_eq!(got.repo_path, s(&tmp.path().join("removed-worktree/src")));
         assert_eq!(got.repo_path, got.task_path);
         assert!(!got.inferred_as_of_now);
+    }
+
+    #[test]
+    fn a_removed_worktree_inside_a_repository_is_not_merged_into_it() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("app");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        // `git worktree remove` left nothing at the recorded cwd.
+        let gone = repo.join(".worktrees/feat");
+
+        let got = resolve(&s(&gone));
+
+        assert_eq!(got.basis, RepoBasis::RecordedCwd);
+        assert_eq!(got.repo_path, s(&gone));
+        assert!(!got.inferred_as_of_now);
+    }
+
+    #[test]
+    fn a_relative_cwd_is_never_resolved_against_the_digest_directory() {
+        let got = resolve("app/src");
+
+        assert_eq!(got.basis, RepoBasis::RecordedCwd);
+        assert_eq!(got.repo_path, "app/src");
+    }
+
+    #[test]
+    fn worktrees_of_a_bare_repository_group_under_it_via_commondir() {
+        let tmp = TempDir::new().unwrap();
+        let bare = tmp.path().join("app.git");
+        let admin = bare.join("worktrees/feat");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        let wt = tmp.path().join("feat");
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", s(&admin))).unwrap();
+
+        let got = resolve(&s(&wt));
+
+        assert_eq!(got.repo_path, s(&bare));
+        assert_eq!(got.task_path, s(&wt));
+        assert_eq!(got.basis, RepoBasis::GitWorktreeFile);
+    }
+
+    #[test]
+    fn commondir_naming_a_dot_git_dir_resolves_to_its_parent() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("app");
+        // A renamed admin dir: only `commondir` links it back to the repository.
+        let admin = repo.join(".git/worktrees/feat1");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        let wt = tmp.path().join("feat");
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", s(&admin))).unwrap();
+
+        assert_eq!(resolve(&s(&wt)).repo_path, s(&repo));
     }
 
     #[test]
