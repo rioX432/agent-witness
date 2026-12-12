@@ -289,15 +289,15 @@ async fn main() -> Result<()> {
         Command::Emit(args) => {
             let paths = paths::resolve()?;
             // Bytes, not `read_to_string`: a payload that is not valid UTF-8
-            // must still be recorded (as an error event) rather than make the
-            // hook fail before anything is written.
+            // must still be recorded rather than make the hook fail before
+            // anything is written. It is recorded as an error event with a
+            // raw record marked `lossy_utf8`, never as verbatim input.
             let mut bytes = Vec::new();
             tokio::io::stdin().read_to_end(&mut bytes).await?;
-            let payload = String::from_utf8_lossy(&bytes).into_owned();
-            emit::run_emit_with_agent(
+            emit::run_emit_bytes(
                 &paths.socket,
                 &paths.sessions_root,
-                payload,
+                bytes,
                 !args.transcript.no_transcript,
                 args.agent
                     .map(|name| AgentIdentity::configured(name.into())),

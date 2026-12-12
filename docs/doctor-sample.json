@@ -662,6 +662,7 @@
     "kind": "error"
   },
   "input_errors": {
+    "lossy_utf8": 0,
     "malformed_json": 0,
     "not_an_object": 0,
     "missing_field": 0,
@@ -673,7 +674,8 @@
   "corrupt_lines": {
     "events_lines": 0,
     "raw_lines": 0,
-    "sessions_affected": 0
+    "sessions_affected": 0,
+    "unreadable_sessions": 0
   },
   "sessions": {
     "stale_wait_threshold_ms": 1800000,

@@ -113,6 +113,43 @@ impl Receiver {
         clock: &dyn Clock,
         agent: Option<crate::AgentIdentity>,
     ) -> Result<Ingested, IngestError> {
+        self.ingest_decoded_with_agent(raw_payload, false, clock, agent)
+    }
+
+    /// Ingest raw bytes as received. Bytes that are not valid UTF-8 are
+    /// decoded lossily and disclosed: see [`Self::ingest_decoded_with_agent`].
+    pub fn ingest_bytes_with_agent(
+        &mut self,
+        raw_payload: &[u8],
+        clock: &dyn Clock,
+        agent: Option<crate::AgentIdentity>,
+    ) -> Result<Ingested, IngestError> {
+        match std::str::from_utf8(raw_payload) {
+            Ok(text) => self.ingest_decoded_with_agent(text, false, clock, agent),
+            Err(_) => {
+                let text = String::from_utf8_lossy(raw_payload);
+                self.ingest_decoded_with_agent(&text, true, clock, agent)
+            }
+        }
+    }
+
+    /// Ingest a payload that the caller already decoded to text.
+    ///
+    /// `lossy_utf8` says the received bytes were not valid UTF-8 and
+    /// `raw_payload` is their lossy decoding. Such a payload is never presented
+    /// as verbatim: the raw record carries `lossy_utf8: true`, and the event is
+    /// an `error` event ([`NormalizeError::InvalidUtf8`]) even when the decoded
+    /// text parses, because any field it would project may hold replacement
+    /// characters instead of what the agent sent. The session id is still
+    /// taken from the decoded text when it is valid, so the error lands in the
+    /// session it belongs to.
+    pub fn ingest_decoded_with_agent(
+        &mut self,
+        raw_payload: &str,
+        lossy_utf8: bool,
+        clock: &dyn Clock,
+        agent: Option<crate::AgentIdentity>,
+    ) -> Result<Ingested, IngestError> {
         let ts = clock.now_ms();
         let mut value = serde_json::from_str::<serde_json::Value>(raw_payload).ok();
         let omitted_fields = value.as_mut().map(hooks::redact_signal).unwrap_or_default();
@@ -134,6 +171,9 @@ impl Receiver {
         let raw_ref = format!("{RAW_REF_PREFIX}{seq}");
 
         let mut event = match prepared {
+            _ if lossy_utf8 => {
+                hooks::error_event(&session, ts, &raw_ref, &NormalizeError::InvalidUtf8)
+            }
             Prepared::Normalize { value, .. } => {
                 match hooks::normalize_with_agent(&value, ts, &raw_ref, agent) {
                     Ok(ev) => ev,
@@ -154,6 +194,7 @@ impl Receiver {
             raw_ref: raw_ref.clone(),
             raw: retained_raw,
             omitted_fields,
+            lossy_utf8,
         };
 
         let mut writer = self.store.open_with_agent(&session, ts, event.agent)?;
@@ -381,6 +422,48 @@ mod tests {
     }
 
     #[test]
+    fn invalid_utf8_inside_a_json_string_is_marked_and_never_projected() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut rx = Receiver::new(SessionStore::new(tmp.path()));
+        // 0xff sits inside the command string: the lossy text still parses.
+        let bytes: &[u8] = b"{\"session_id\":\"s1\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_use_id\":\"t1\",\"tool_input\":{\"command\":\"echo \xff\"}}";
+
+        let out = rx
+            .ingest_bytes_with_agent(bytes, &FixedClock(TS), None)
+            .unwrap();
+
+        assert_eq!(out.session, "s1", "the error lands in its own session");
+        assert_eq!(out.kind, EventKind::Error);
+        let events = rx.store().read("s1").unwrap().events;
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].payload["error"],
+            NormalizeError::InvalidUtf8.to_string()
+        );
+        assert_eq!(events[0].raw_event_ref.as_deref(), Some("raw-0"));
+        let raw = rx.store().read_raw("s1").unwrap();
+        assert!(raw.records[0].lossy_utf8);
+        assert!(raw.records[0].raw.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn valid_utf8_bytes_are_verbatim_and_carry_no_lossy_marker() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut rx = Receiver::new(SessionStore::new(tmp.path()));
+        let line =
+            r#"{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false,"x":"é"}"#;
+
+        rx.ingest_bytes_with_agent(line.as_bytes(), &FixedClock(TS), None)
+            .unwrap();
+
+        let raw = rx.store().read_raw("s1").unwrap();
+        assert!(!raw.records[0].lossy_utf8);
+        assert_eq!(raw.records[0].raw, line);
+        let file = std::fs::read_to_string(tmp.path().join("s1").join("raw.jsonl")).unwrap();
+        assert!(!file.contains("lossy_utf8"), "additive field stays absent");
+    }
+
+    #[test]
     fn seq_seeds_from_max_not_line_count_so_gaps_never_collide() {
         let tmp = tempfile::TempDir::new().unwrap();
         let store = SessionStore::new(tmp.path());
@@ -395,6 +478,7 @@ mod tests {
                     session: "s1".to_string(),
                     raw_ref: format!("raw-{seq}"),
                     omitted_fields: Vec::new(),
+                    lossy_utf8: false,
                     raw: "{}".to_string(),
                 })
                 .unwrap();

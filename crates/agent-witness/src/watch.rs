@@ -75,9 +75,10 @@ where
 
 /// Serve one `emit` connection: read the payload to EOF, persist it, then ack.
 ///
-/// The payload is read as raw bytes and converted lossily: even non-UTF8 input
-/// still reaches the receiver and is preserved (best-effort) as a raw record +
-/// error event instead of vanishing with only a stderr line. The ack is written
+/// The payload is read as raw bytes. Input that was not valid UTF-8 (raw
+/// bytes on the legacy wire, or an envelope marked `lossy_utf8` by `emit`) is
+/// still recorded, as a raw record marked `lossy_utf8` plus an `error` event,
+/// instead of vanishing with only a stderr line or passing as verbatim. The ack is written
 /// only after `ingest` returned Ok — i.e. after both records were flushed — so
 /// a no-ack close tells `emit` to fall back.
 async fn handle_connection(
@@ -99,8 +100,7 @@ async fn handle_connection(
         // itself through the direct-write fallback, so nothing is lost.
         return;
     }
-    let message = String::from_utf8_lossy(&bytes);
-    let (payload, agent, ack) = match decode_message(&message) {
+    let decoded = match decode_message(&bytes) {
         Ok(decoded) => decoded,
         Err(e) => {
             eprintln!("agent-witness watch: invalid bridge envelope: {e}");
@@ -110,7 +110,8 @@ async fn handle_connection(
 
     // Hold the (non-async) ingest inline; no await while the receiver's
     // per-session state is mutated.
-    match receiver.ingest_with_agent(&payload, clock, agent) {
+    let (payload, ack) = (decoded.payload.as_str(), decoded.ack);
+    match receiver.ingest_decoded_with_agent(payload, decoded.lossy_utf8, clock, decoded.agent) {
         Ok(_) => {
             // Persisted: confirm to the bridge. An ack write failure is fine —
             // emit falls back and the record is duplicated, never lost.
@@ -119,10 +120,10 @@ async fn handle_connection(
             }
             // Best-effort transcript supplement after the canonical hook is
             // durable; isolated so it never affects the ack or recording.
-            crate::transcript::ingest_on_stop(receiver, &payload, clock, transcript_enabled);
+            crate::transcript::ingest_on_stop(receiver, payload, clock, transcript_enabled);
             // Digest summary sidecar (issue #87), after the transcript so it
             // covers those events too; isolated like the transcript adapter.
-            crate::summary::refresh_on_stop(receiver.store(), &payload);
+            crate::summary::refresh_on_stop(receiver.store(), payload);
         }
         Err(e) => {
             eprintln!("agent-witness watch: ingest error: {e}");

@@ -13,6 +13,12 @@
 //! daemon side) triggers the direct-store fallback. Delivery is therefore
 //! at-least-once: a record can be duplicated in the rare ack-lost case, but is
 //! never silently lost — the right trade-off for an audit log.
+//!
+//! A short-budget hook (`SessionEnd`, `Interrupt`) whose 250 ms deadline ends
+//! while a connected daemon is still busy is the common duplicate case: the
+//! daemon later records the queued payload too. Its fallback writes the hook
+//! record only and leaves transcript ingest and the summary refresh to that
+//! daemon, so the two never run them concurrently (`docs/capture-health.md`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -26,21 +32,69 @@ use tokio::net::UnixStream;
 pub const ACK_BYTE: u8 = 0x06;
 // An old daemon must not acknowledge an envelope it mistook for raw hook JSON.
 const IDENTIFIED_ACK_BYTE: u8 = 0x07;
+// Nor may a daemon that predates `lossy_utf8` acknowledge a lossy payload it
+// would store without the marker: it would answer IDENTIFIED_ACK_BYTE.
+const LOSSY_ACK_BYTE: u8 = 0x08;
 const ENVELOPE_PREFIX: &str = "agent-witness-emit-v1\n";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Envelope {
-    agent: AgentIdentity,
+    // Absent only on a lossy payload sent without `--agent`; a daemon that
+    // predates `lossy_utf8` then fails to parse the envelope and sends no ack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<AgentIdentity>,
     payload: String,
+    /// Stdin was not valid UTF-8; `payload` is its lossy decoding.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lossy_utf8: bool,
 }
 
-pub(crate) fn decode_message(message: &str) -> Result<(String, Option<AgentIdentity>, u8)> {
-    match message.strip_prefix(ENVELOPE_PREFIX) {
+/// One bridge message as the daemon decoded it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Decoded {
+    pub payload: String,
+    pub agent: Option<AgentIdentity>,
+    /// The hook's stdin was not valid UTF-8 and `payload` is lossy.
+    pub lossy_utf8: bool,
+    /// The byte to answer once the payload is persisted.
+    pub ack: u8,
+}
+
+/// Decode the bytes of one bridge connection. An envelope is always valid
+/// UTF-8; bytes that are not are a raw payload, decoded lossily and marked.
+pub(crate) fn decode_message(message: &[u8]) -> Result<Decoded> {
+    let Ok(text) = std::str::from_utf8(message) else {
+        return Ok(Decoded {
+            payload: String::from_utf8_lossy(message).into_owned(),
+            agent: None,
+            lossy_utf8: true,
+            ack: ACK_BYTE,
+        });
+    };
+    match text.strip_prefix(ENVELOPE_PREFIX) {
         Some(json) => {
             let envelope: Envelope = serde_json::from_str(json)?;
-            Ok((envelope.payload, Some(envelope.agent), IDENTIFIED_ACK_BYTE))
+            Ok(Decoded {
+                payload: envelope.payload,
+                agent: envelope.agent,
+                lossy_utf8: envelope.lossy_utf8,
+                ack: envelope_ack(envelope.lossy_utf8),
+            })
         }
-        None => Ok((message.to_string(), None, ACK_BYTE)),
+        None => Ok(Decoded {
+            payload: text.to_string(),
+            agent: None,
+            lossy_utf8: false,
+            ack: ACK_BYTE,
+        }),
+    }
+}
+
+fn envelope_ack(lossy_utf8: bool) -> u8 {
+    if lossy_utf8 {
+        LOSSY_ACK_BYTE
+    } else {
+        IDENTIFIED_ACK_BYTE
     }
 }
 
@@ -59,20 +113,51 @@ const SHORT_BUDGET_FORWARD_DEADLINE: Duration = Duration::from_millis(250);
 /// Hook events whose agents document a short default timeout.
 const SHORT_BUDGET_HOOKS: &[&str] = &["SessionEnd", "Interrupt"];
 
-/// The forward deadline for one payload, chosen by its `hook_event_name`.
-/// Unparseable payloads get the normal deadline.
-pub fn forward_deadline_for(payload: &str) -> Duration {
-    let short = serde_json::from_str::<serde_json::Value>(payload)
+/// Whether `payload` is a hook whose agent documents a short time budget.
+/// Unparseable payloads are not.
+fn is_short_budget(payload: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(payload)
         .ok()
         .and_then(|hook| {
             agent_witness_core::hooks::hook_event_name_of(&hook)
                 .map(|name| SHORT_BUDGET_HOOKS.contains(&name))
         })
-        .unwrap_or(false);
-    if short {
+        .unwrap_or(false)
+}
+
+/// The forward deadline for one payload, chosen by its `hook_event_name`.
+/// Unparseable payloads get the normal deadline.
+pub fn forward_deadline_for(payload: &str) -> Duration {
+    if is_short_budget(payload) {
         SHORT_BUDGET_FORWARD_DEADLINE
     } else {
         FORWARD_DEADLINE
+    }
+}
+
+/// Whether the fallback also runs the best-effort supplements (transcript
+/// ingest and digest summary refresh) after writing the hook record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Supplements {
+    Run,
+    /// A daemon holds this payload unanswered and will run them itself when
+    /// it gets to it; running them here too would race its transcript ingest.
+    LeaveToDaemon,
+}
+
+/// Decide the fallback's supplements from how far the daemon exchange got.
+///
+/// Only a short-budget hook whose exchange connected and then ran out of time
+/// skips them. Its 250 ms deadline routinely expires while a healthy daemon is
+/// still busy with the previous `Stop` (transcript ingest inside its accept
+/// loop); that daemon later reads the queued payload and runs the supplements
+/// itself. A refused connect (no daemon) or a daemon that closed without an
+/// ack never processes the payload, so the fallback keeps them.
+fn fallback_supplements(short_budget: bool, connected: bool, timed_out: bool) -> Supplements {
+    if short_budget && connected && timed_out {
+        Supplements::LeaveToDaemon
+    } else {
+        Supplements::Run
     }
 }
 
@@ -110,43 +195,105 @@ pub async fn run_emit_with_agent(
     transcript_enabled: bool,
     agent: Option<AgentIdentity>,
 ) -> Result<EmitOutcome> {
-    let (message, ack) = match agent {
-        Some(agent) => (
-            format!(
-                "{ENVELOPE_PREFIX}{}",
-                serde_json::to_string(&Envelope {
-                    agent,
-                    payload: payload.clone()
-                })?
-            ),
-            IDENTIFIED_ACK_BYTE,
-        ),
-        None => (payload.clone(), ACK_BYTE),
+    run_emit_decoded(
+        socket,
+        sessions_root,
+        payload,
+        false,
+        transcript_enabled,
+        agent,
+    )
+    .await
+}
+
+/// Forward hook stdin exactly as read. Bytes that are not valid UTF-8 are
+/// decoded lossily and recorded with the `lossy_utf8` marker and an `error`
+/// event, never as if they were verbatim.
+pub async fn run_emit_bytes(
+    socket: &Path,
+    sessions_root: &Path,
+    stdin: Vec<u8>,
+    transcript_enabled: bool,
+    agent: Option<AgentIdentity>,
+) -> Result<EmitOutcome> {
+    let (payload, lossy_utf8) = match String::from_utf8(stdin) {
+        Ok(text) => (text, false),
+        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
     };
+    run_emit_decoded(
+        socket,
+        sessions_root,
+        payload,
+        lossy_utf8,
+        transcript_enabled,
+        agent,
+    )
+    .await
+}
+
+async fn run_emit_decoded(
+    socket: &Path,
+    sessions_root: &Path,
+    payload: String,
+    lossy_utf8: bool,
+    transcript_enabled: bool,
+    agent: Option<AgentIdentity>,
+) -> Result<EmitOutcome> {
+    // A lossy payload always travels in an envelope so the marker reaches the
+    // daemon; a plain valid payload without `--agent` stays the legacy wire.
+    let (message, ack) = if agent.is_some() || lossy_utf8 {
+        let envelope = Envelope {
+            agent,
+            payload: payload.clone(),
+            lossy_utf8,
+        };
+        (
+            format!("{ENVELOPE_PREFIX}{}", serde_json::to_string(&envelope)?),
+            envelope_ack(lossy_utf8),
+        )
+    } else {
+        (payload.clone(), ACK_BYTE)
+    };
+    let short_budget = is_short_budget(&payload);
     let deadline = forward_deadline_for(&payload);
-    let forwarded = tokio::time::timeout(deadline, forward(socket, &message, ack))
-        .await
-        .unwrap_or_else(|_| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "daemon exchange exceeded the forward deadline",
-            ))
-        });
-    match forwarded {
-        Ok(()) => Ok(EmitOutcome::Forwarded),
-        Err(_) => {
-            fallback(sessions_root, &payload, transcript_enabled, agent)?;
-            Ok(EmitOutcome::Fallback)
-        }
+    let mut connected = false;
+    // The block drops the exchange future, and with it the stream, before any
+    // fallback write starts.
+    let forwarded = {
+        let exchange = forward(socket, &message, ack, &mut connected);
+        tokio::time::timeout(deadline, exchange).await
+    };
+    let (ok, timed_out) = match forwarded {
+        Ok(result) => (result.is_ok(), false),
+        Err(_elapsed) => (false, true),
+    };
+    if ok {
+        return Ok(EmitOutcome::Forwarded);
     }
+    let supplements = fallback_supplements(short_budget, connected, timed_out);
+    let input = FallbackInput {
+        payload: &payload,
+        lossy_utf8,
+        agent,
+    };
+    fallback(sessions_root, input, transcript_enabled, supplements)?;
+    Ok(EmitOutcome::Fallback)
 }
 
 /// Send the payload and wait for the persistence ack. Any error means the
 /// daemon did not confirm the record. The caller bounds the whole exchange
 /// with a deadline: a daemon that accepts but never reads would otherwise
-/// block `write_all` on a large payload indefinitely.
-async fn forward(socket: &Path, payload: &str, expected_ack: u8) -> std::io::Result<()> {
+/// block `write_all` on a large payload indefinitely. `connected` is set once
+/// the socket connect succeeds, so the caller can tell "no daemon" apart from
+/// "a daemon that did not answer in time".
+async fn forward(
+    socket: &Path,
+    payload: &str,
+    expected_ack: u8,
+    connected: &mut bool,
+) -> std::io::Result<()> {
     let mut stream = UnixStream::connect(socket).await?;
+    *connected = true;
     stream.write_all(payload.as_bytes()).await?;
     // Half-close: signals end-of-message so the server's read-to-EOF completes.
     stream.shutdown().await?;
@@ -163,19 +310,35 @@ async fn forward(socket: &Path, payload: &str, expected_ack: u8) -> std::io::Res
     }
 }
 
+/// The hook input the fallback writes.
+struct FallbackInput<'a> {
+    payload: &'a str,
+    lossy_utf8: bool,
+    agent: Option<AgentIdentity>,
+}
+
 /// Write the payload directly to the store (no daemon). Uses the wall clock at
 /// the edge; the normalizer it drives stays clock-free. After the canonical hook
 /// record lands, best-effort transcript ingest and the digest summary refresh
-/// run (on `Stop` / `SessionEnd`); their failures are isolated and never fail
+/// run (on `Stop` / `SessionEnd`) unless `supplements` leaves them to a daemon
+/// that still holds the payload; their failures are isolated and never fail
 /// this hook.
 fn fallback(
     sessions_root: &Path,
-    payload: &str,
+    input: FallbackInput<'_>,
     transcript_enabled: bool,
-    agent: Option<AgentIdentity>,
+    supplements: Supplements,
 ) -> Result<()> {
+    let FallbackInput {
+        payload,
+        lossy_utf8,
+        agent,
+    } = input;
     let mut receiver = Receiver::new(SessionStore::new(sessions_root));
-    receiver.ingest_with_agent(payload, &SystemClock, agent)?;
+    receiver.ingest_decoded_with_agent(payload, lossy_utf8, &SystemClock, agent)?;
+    if supplements == Supplements::LeaveToDaemon {
+        return Ok(());
+    }
     crate::transcript::ingest_on_stop(&mut receiver, payload, &SystemClock, transcript_enabled);
     // Last, so the digest sidecar covers the transcript events just appended.
     crate::summary::refresh_on_stop(receiver.store(), payload);
@@ -194,16 +357,50 @@ mod tests {
         let wire = format!(
             "{ENVELOPE_PREFIX}{}",
             serde_json::to_string(&Envelope {
-                agent,
-                payload: payload.to_string()
+                agent: Some(agent),
+                payload: payload.to_string(),
+                lossy_utf8: false,
             })
             .unwrap()
         );
+        assert!(!wire.contains("lossy_utf8"), "unchanged wire: {wire}");
         assert_eq!(
-            decode_message(&wire).unwrap(),
-            (payload.to_string(), Some(agent), IDENTIFIED_ACK_BYTE)
+            decode_message(wire.as_bytes()).unwrap(),
+            Decoded {
+                payload: payload.to_string(),
+                agent: Some(agent),
+                lossy_utf8: false,
+                ack: IDENTIFIED_ACK_BYTE,
+            }
         );
         assert_ne!(IDENTIFIED_ACK_BYTE, ACK_BYTE);
+    }
+
+    #[test]
+    fn lossy_payloads_are_marked_and_need_their_own_ack() {
+        // Through an envelope, with or without an agent.
+        for agent in [None, Some(AgentIdentity::configured(AgentName::ClaudeCode))] {
+            let wire = format!(
+                "{ENVELOPE_PREFIX}{}",
+                serde_json::to_string(&Envelope {
+                    agent,
+                    payload: "{\"a\":\"\u{FFFD}\"}".to_string(),
+                    lossy_utf8: true,
+                })
+                .unwrap()
+            );
+            let decoded = decode_message(wire.as_bytes()).unwrap();
+            assert!(decoded.lossy_utf8);
+            assert_eq!(decoded.agent, agent);
+            assert_eq!(decoded.ack, LOSSY_ACK_BYTE);
+        }
+        // Raw invalid bytes on the legacy wire.
+        let decoded = decode_message(b"{\"a\":\"\xff\"}").unwrap();
+        assert!(decoded.lossy_utf8);
+        assert_eq!(decoded.payload, "{\"a\":\"\u{FFFD}\"}");
+        assert_eq!(decoded.ack, ACK_BYTE);
+        assert_ne!(LOSSY_ACK_BYTE, IDENTIFIED_ACK_BYTE);
+        assert_ne!(LOSSY_ACK_BYTE, ACK_BYTE);
     }
 
     #[test]
@@ -226,12 +423,37 @@ mod tests {
     }
 
     #[test]
+    fn only_a_timed_out_short_budget_exchange_leaves_supplements_to_the_daemon() {
+        assert_eq!(
+            fallback_supplements(true, true, true),
+            Supplements::LeaveToDaemon
+        );
+        for (short, connected, timed_out) in [
+            (true, false, true),  // connect never completed: no daemon holds it
+            (true, true, false),  // the daemon closed without an ack
+            (true, false, false), // connect refused: no daemon
+            (false, true, true),  // normal hook after the 5 s deadline
+        ] {
+            assert_eq!(
+                fallback_supplements(short, connected, timed_out),
+                Supplements::Run,
+                "{short} {connected} {timed_out}"
+            );
+        }
+    }
+
+    #[test]
     fn legacy_wire_payload_is_not_reserialized_or_attributed_by_shape() {
         let payload = "{ \"turn_id\":\"codex-looking\" }\n";
         assert_eq!(
-            decode_message(payload).unwrap(),
-            (payload.to_string(), None, ACK_BYTE)
+            decode_message(payload.as_bytes()).unwrap(),
+            Decoded {
+                payload: payload.to_string(),
+                agent: None,
+                lossy_utf8: false,
+                ack: ACK_BYTE,
+            }
         );
-        assert!(decode_message(&format!("{ENVELOPE_PREFIX}invalid-json")).is_err());
+        assert!(decode_message(format!("{ENVELOPE_PREFIX}invalid-json").as_bytes()).is_err());
     }
 }

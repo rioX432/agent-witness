@@ -83,6 +83,10 @@ pub enum NormalizeError {
     /// The payload carried a `session_id` that is not a safe path component.
     #[error("invalid session id `{0}`")]
     InvalidSessionId(String),
+    /// The received bytes were not valid UTF-8. The raw record holds a lossy
+    /// decoding marked `lossy_utf8`, so nothing is projected from it.
+    #[error("hook input was not valid UTF-8; the raw record holds a lossy decoding (lossy_utf8)")]
+    InvalidUtf8,
 }
 
 /// Field name carrying the session id on every hook payload.

@@ -91,7 +91,8 @@ pub struct SessionMeta {
     pub agent: Option<crate::AgentIdentity>,
 }
 
-/// A source record, verbatim unless `omitted_fields` discloses signal redaction.
+/// A source record, verbatim unless `omitted_fields` discloses signal redaction
+/// or `lossy_utf8` discloses that the received bytes were not valid UTF-8.
 ///
 /// Unredacted records preserve key order and formatting. Signal records retain
 /// metadata only and name the omitted fields. Each record is linked to
@@ -106,10 +107,16 @@ pub struct RawRecord {
     pub session: String,
     /// Stable id linking this raw record to its normalized event.
     pub raw_ref: String,
-    /// Source JSON; verbatim when no fields were omitted.
+    /// Source JSON; verbatim when no fields were omitted and `lossy_utf8` is
+    /// unset.
     pub raw: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omitted_fields: Vec<String>,
+    /// The received bytes were not valid UTF-8, so `raw` is a lossy decoding
+    /// (each invalid sequence replaced by U+FFFD), not the bytes as received.
+    /// Absent (false) on every record whose input was valid UTF-8.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lossy_utf8: bool,
 }
 
 /// Result of reading a session's event log.
@@ -697,6 +704,7 @@ mod tests {
             session: "sess-torn".to_string(),
             raw_ref: "raw-1".to_string(),
             omitted_fields: Vec::new(),
+            lossy_utf8: false,
             raw: "{}".to_string(),
         };
         {
@@ -807,6 +815,7 @@ mod tests {
             session: "sess-raw".to_string(),
             raw_ref: "raw-0".to_string(),
             omitted_fields: Vec::new(),
+            lossy_utf8: false,
             raw: "{\"a\":1,\n\"b\":\"x\\ny\"}".to_string(),
         };
         writer.append_raw(&rec).unwrap();
@@ -836,6 +845,7 @@ mod tests {
             session: "sess-raw-bad".to_string(),
             raw_ref: "raw-0".to_string(),
             omitted_fields: Vec::new(),
+            lossy_utf8: false,
             raw: "{}".to_string(),
         };
         writer.append_raw(&rec).unwrap();
@@ -982,6 +992,7 @@ mod tests {
                 session: "legacy".to_string(),
                 raw_ref: "raw-0".to_string(),
                 omitted_fields: Vec::new(),
+                lossy_utf8: false,
                 raw: r#"{"transcript_path":"/home/user/.codex/sessions/example.jsonl"}"#
                     .to_string(),
             })

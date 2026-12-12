@@ -301,6 +301,51 @@ async fn wait_for_socket_listener(socket: &Path) {
 }
 
 #[test]
+fn lossy_input_is_counted_and_an_unreadable_session_does_not_stop_the_run() {
+    let env = Env::new();
+    // Invalid UTF-8 inside a JSON string: the decoded text parses, but doctor
+    // must count it as not-UTF-8 input, not as a mapped PreToolUse.
+    let mut receiver = Receiver::new(SessionStore::new(env.sessions_root()));
+    receiver
+        .ingest_bytes_with_agent(
+            b"{\"session_id\":\"lossy\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_use_id\":\"t1\",\"tool_input\":{\"command\":\"echo \xff\"}}",
+            &FixedClock(NOW - 10),
+            Some(AgentIdentity::configured(AgentName::ClaudeCode)),
+        )
+        .unwrap();
+    env.ingest(
+        Some(AgentName::ClaudeCode),
+        NOW - 5,
+        r#"{"session_id":"fine","hook_event_name":"Stop","stop_hook_active":false}"#,
+    );
+    // A session whose events.jsonl cannot be read (a directory in its place;
+    // works even when the tests run as root, unlike a permission change).
+    let broken = env.sessions_root().join("broken");
+    std::fs::create_dir_all(broken.join("events.jsonl")).unwrap();
+
+    let report = doctor::run_doctor(&env.inputs()).unwrap();
+
+    assert_eq!(report.store.sessions, 3);
+    assert_eq!(report.corrupt_lines.unreadable_sessions, 1);
+    assert_eq!(report.input_errors.lossy_utf8, 1);
+    assert_eq!(report.input_errors.malformed_json, 0);
+    let claude = coverage(&report, AgentName::ClaudeCode);
+    assert_eq!(claude["Stop"], CoverageState::Observed);
+    assert_ne!(
+        claude["PreToolUse"],
+        CoverageState::Observed,
+        "a lossy payload is an error event, not an observed PreToolUse"
+    );
+    assert!(report
+        .remediation
+        .iter()
+        .any(|l| l.contains("could not be read")));
+    let text = doctor::to_text(&report);
+    assert!(text.contains("not UTF-8 1"), "{text}");
+    assert!(text.contains("unreadable sessions: 1"), "{text}");
+}
+
+#[test]
 fn silent_wait_is_listed_as_stale_wait_not_ended() {
     let env = Env::new();
     env.init(AgentName::ClaudeCode);

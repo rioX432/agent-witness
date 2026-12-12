@@ -152,7 +152,9 @@ pub struct StoreHealth {
 pub enum SocketState {
     /// No file at the socket path.
     Absent,
-    /// A daemon accepted a connection (it did not necessarily ack anything).
+    /// A connect to the socket succeeded. The kernel completes a connect from
+    /// the listen backlog even while the daemon is busy, so this shows that a
+    /// daemon is listening, not that it reads or acks in time.
     Accepting,
     /// A socket file exists but nothing accepts: a stale socket.
     Refused,
@@ -167,7 +169,7 @@ pub enum SocketState {
 pub enum IngestMode {
     /// `emit` forwards to the daemon and falls back to direct writes.
     DaemonWithDirectFallback,
-    /// `emit` writes the store directly (no daemon accepting).
+    /// `emit` writes the store directly (no socket connect succeeded).
     DirectWrite,
 }
 
@@ -293,6 +295,9 @@ pub struct AgentHealth {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct InputErrors {
+    /// Hook inputs that were not valid UTF-8, stored as a lossy decoding
+    /// marked `lossy_utf8` with an `error` event. Not classified further.
+    pub lossy_utf8: usize,
     pub malformed_json: usize,
     pub not_an_object: usize,
     pub missing_field: usize,
@@ -303,7 +308,8 @@ pub struct InputErrors {
 
 impl InputErrors {
     fn total(&self) -> usize {
-        self.malformed_json
+        self.lossy_utf8
+            + self.malformed_json
             + self.not_an_object
             + self.missing_field
             + self.invalid_session_id
@@ -316,6 +322,10 @@ pub struct CorruptLines {
     pub events_lines: usize,
     pub raw_lines: usize,
     pub sessions_affected: usize,
+    /// Sessions whose `events.jsonl` or `raw.jsonl` could not be read at all
+    /// (for example a permission error). Counted and skipped, so one bad
+    /// session does not stop the run; their lines are not in the counts above.
+    pub unreadable_sessions: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -407,8 +417,10 @@ fn scan_store(store: &SessionStore, now_ms: i64) -> Result<StoreScan> {
     };
     for id in store.list_sessions()? {
         scan.sessions += 1;
-        let read = store.read(&id)?;
-        let raw = store.read_raw(&id)?;
+        let (Ok(read), Ok(raw)) = (store.read(&id), store.read_raw(&id)) else {
+            scan.corrupt.unreadable_sessions += 1;
+            continue;
+        };
         if read.skipped_lines + raw.skipped_lines > 0 {
             scan.corrupt.sessions_affected += 1;
         }
@@ -416,6 +428,12 @@ fn scan_store(store: &SessionStore, now_ms: i64) -> Result<StoreScan> {
         scan.corrupt.raw_lines += raw.skipped_lines;
 
         for record in &raw.records {
+            if record.lossy_utf8 {
+                // The text is a lossy decoding; classifying it would describe
+                // the replacement, not what the agent sent.
+                scan.input_errors.lossy_utf8 += 1;
+                continue;
+            }
             match classify_raw(&record.raw) {
                 RawInputClass::Mapped(_) => {}
                 RawInputClass::Unmapped(name) => {
@@ -904,9 +922,17 @@ fn remediation(report: &DoctorReport, inputs: &DoctorInputs) -> Vec<String> {
     if report.corrupt_lines.events_lines + report.corrupt_lines.raw_lines > 0 {
         out.push(format!(
             "{} corrupt line(s) in {} session(s) were skipped when reading (for example a write cut \
-             short); `agent-witness ls` shows which sessions.",
+             short). The `corrupt` column of `agent-witness ls` shows the events.jsonl lines per \
+             session; raw.jsonl lines are counted only here.",
             report.corrupt_lines.events_lines + report.corrupt_lines.raw_lines,
             report.corrupt_lines.sessions_affected
+        ));
+    }
+    if report.corrupt_lines.unreadable_sessions > 0 {
+        out.push(format!(
+            "{} session(s) could not be read at all and were skipped, so the counts in this report \
+             leave them out. Check the permissions of the session directories under {}.",
+            report.corrupt_lines.unreadable_sessions, report.store.sessions_root
         ));
     }
     if !report.sessions.stale_wait.is_empty() {
@@ -1007,10 +1033,11 @@ pub fn to_text(report: &DoctorReport) -> String {
     );
     let mode = match report.ingest.mode {
         IngestMode::DaemonWithDirectFallback => {
-            "daemon accepting connections, direct-write fallback"
+            "socket connect succeeded (a daemon is listening; not proof it answers in time), \
+             direct-write fallback"
         }
         IngestMode::DirectWrite => {
-            "direct write (no daemon accepting); recording does not need one"
+            "direct write (no socket connect succeeded); recording does not need one"
         }
     };
     push(&mut out, &format!("  ingest: {mode}"));
@@ -1097,8 +1124,8 @@ pub fn to_text(report: &DoctorReport) -> String {
     push(
         &mut out,
         &format!(
-            "  malformed JSON {} · not an object {} · missing field {} · invalid session id {}",
-            e.malformed_json, e.not_an_object, e.missing_field, e.invalid_session_id
+            "  not UTF-8 {} · malformed JSON {} · not an object {} · missing field {} · invalid session id {}",
+            e.lossy_utf8, e.malformed_json, e.not_an_object, e.missing_field, e.invalid_session_id
         ),
     );
     if e.unmapped_hook_events.is_empty() {
@@ -1117,10 +1144,11 @@ pub fn to_text(report: &DoctorReport) -> String {
     push(
         &mut out,
         &format!(
-            "  corrupt lines: {} in events.jsonl, {} in raw.jsonl, across {} session(s)",
+            "  corrupt lines: {} in events.jsonl, {} in raw.jsonl, across {} session(s); unreadable sessions: {}",
             report.corrupt_lines.events_lines,
             report.corrupt_lines.raw_lines,
-            report.corrupt_lines.sessions_affected
+            report.corrupt_lines.sessions_affected,
+            report.corrupt_lines.unreadable_sessions
         ),
     );
     if report.unattributed.events > 0 {

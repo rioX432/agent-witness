@@ -31,16 +31,23 @@ byte-identical before and after a text and a JSON run.
   without `--agent` or with the other agent's flag, and `disableAllHooks`.
 - **Writer version**: always `null`. `init` does not record which version
   wrote the hook entries, so doctor says so instead of guessing.
-- **Store and ingest mode**: `daemon_with_direct_fallback` when a daemon
-  accepts on the socket, otherwise `direct_write`. The socket state is
+- **Store and ingest mode**: `daemon_with_direct_fallback` when a connect to
+  the socket succeeds, otherwise `direct_write`. The socket state is
   `absent`, `accepting`, `refused` (a stale socket file), `not_a_socket` or
-  `error`.
+  `error`. `accepting` means only that the connect succeeded: the kernel
+  completes it from the listen backlog even while the daemon is busy, so it
+  does not show that the daemon reads or acks in time.
 - **Last event**, overall and per agent: time, session id, and the hook name
   or event kind. Never the event content.
-- **Input and storage problems**: malformed JSON, non-object input, missing
-  fields, invalid session ids, unmapped hook names with counts, and corrupt
-  lines in `events.jsonl` / `raw.jsonl`. A hook name that is not a plain
-  identifier is shown as `<non-identifier>`.
+- **Input and storage problems**: input that was not valid UTF-8
+  (`lossy_utf8`), malformed JSON, non-object input, missing fields, invalid
+  session ids, unmapped hook names with counts, corrupt lines in
+  `events.jsonl` / `raw.jsonl`, and sessions that could not be read at all
+  (`unreadable_sessions`; counted and skipped, so one bad session does not
+  stop the run, and its lines are in no other count). A hook name that is not
+  a plain identifier is shown as `<non-identifier>`. The `corrupt` column of
+  `ls` shows corrupt `events.jsonl` lines per session; corrupt `raw.jsonl`
+  lines are counted only by doctor.
 - **Coverage** per agent, one of five states per hook event (below).
 - **Sessions**: `stale_wait` sessions, tool calls without a recorded result,
   and possible duplicate deliveries.
@@ -106,7 +113,25 @@ Fixed:
   fragment, so both failed to parse. The writer now starts on a fresh line, so
   only the fragment is lost and it is counted as a corrupt line.
 - **Non-UTF-8 stdin failed the hook** before anything was written. It is now
-  recorded as an `error` event.
+  recorded as an `error` event, even when the decoded text parses (an invalid
+  byte inside a JSON string), because any field projected from it could hold
+  U+FFFD instead of what the agent sent. The raw record keeps the lossy
+  decoding and is marked `lossy_utf8: true` (additive; absent otherwise), so
+  it is never presented as verbatim. The marker reaches the daemon in the
+  bridge envelope with its own ack byte; a `watch` daemon from before this
+  change cannot ack it, so `emit` writes the marked record itself (that older
+  daemon may already have stored an unmarked copy; restart `watch` after
+  upgrading).
+- **A short-budget fallback raced a busy daemon's transcript ingest.** After
+  a `Stop`, the daemon runs transcript ingest and the summary refresh inside
+  its accept loop. A `SessionEnd` or `Interrupt` arriving then connects (the
+  listen backlog accepts), waits 250 ms and falls back, and the fallback ran
+  the same transcript ingest at the same time, which could append transcript
+  events twice. When the connect succeeded and only the deadline expired, the
+  fallback for these two hooks now writes the hook record only: the daemon
+  still reads the queued payload and runs the supplements itself. With no
+  daemon (connect refused) or a daemon that closed without an ack, the
+  fallback still runs them.
 
 Kept and documented:
 
@@ -116,8 +141,20 @@ Kept and documented:
   does not define generic non-zero handling.
 - Delivery is at-least-once. If the daemon persists a record and the ack is
   lost, `emit` writes it again. Records carry no delivery id, so duplicates are
-  detected by `tool_use_id` only and are counted, not removed. The short
-  `SessionEnd` deadline makes this more likely while the daemon is busy.
+  detected by `tool_use_id` only and are counted, not removed.
+- The short deadline makes a duplicate likely while the daemon is busy. A
+  `SessionEnd` or `Interrupt` that falls back after 250 ms leaves its payload
+  queued on the daemon's socket, and the daemon records it when it gets to it,
+  so the hook record is written twice: once by the fallback, once by the
+  daemon. The daemon's cached sequence does not see the fallback's write, so
+  the two raw records can also share a `raw_ref`; re-seeding the daemon when
+  `raw.jsonl` changes under it is separate work (#98). These hooks carry no
+  `tool_use_id`, so `possible_duplicate_deliveries` in doctor and in
+  `recording_gaps` does not count them; the duplicate shows only as two
+  `session_end` (or `interrupt`) events in the timeline and report. The
+  daemon does not drop a payload whose sender has gone: it cannot tell an
+  `emit` that gave up and fell back from one the agent killed before it could
+  fall back, and dropping the second would lose the record.
 - The fallback write is not time-bounded; a slow disk can still exceed a short
   hook budget.
 
@@ -180,7 +217,7 @@ agent-witness doctor 0.0.8 (read-only; observed facts and inferences are labelle
 
 Store
   sessions root: /home/user/.agent-witness/sessions (exists, 1 session(s))
-  ingest: direct write (no daemon accepting); recording does not need one
+  ingest: direct write (no socket connect succeeded); recording does not need one
   socket: /home/user/.agent-witness/witness.sock (absent)
   emit executable on PATH: not found
   last event: 2026-12-12 09:29:04Z · session sample-a · (error)
@@ -207,9 +244,9 @@ codex
     unsupported     Notification, PermissionDenied, PostCompact, PostModelRequest, PostToolUseFailure, PreCompact, PreModelRequest
 
 Input and storage problems
-  malformed JSON 0 · not an object 0 · missing field 0 · invalid session id 0
+  not UTF-8 0 · malformed JSON 0 · not an object 0 · missing field 0 · invalid session id 0
   unmapped hook events: PreCompact ×1
-  corrupt lines: 0 in events.jsonl, 0 in raw.jsonl, across 0 session(s)
+  corrupt lines: 0 in events.jsonl, 0 in raw.jsonl, across 0 session(s); unreadable sessions: 0
 
 Sessions
   stale_wait (inferred, no event for over 30m00s): none
