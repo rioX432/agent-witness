@@ -22,6 +22,8 @@ use anyhow::Result;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
+use crate::transcript::AdapterOptions;
+
 /// Byte the daemon sends once the payload is durably persisted (ASCII ACK).
 pub const ACK_BYTE: u8 = 0x06;
 // An old daemon must not acknowledge an envelope it mistook for raw hook JSON.
@@ -83,6 +85,25 @@ pub async fn run_emit_with_agent(
     transcript_enabled: bool,
     agent: Option<AgentIdentity>,
 ) -> Result<EmitOutcome> {
+    run_emit_with_options(
+        socket,
+        sessions_root,
+        payload,
+        AdapterOptions::transcript_only(transcript_enabled),
+        agent,
+    )
+    .await
+}
+
+/// [`run_emit_with_agent`] with explicit secondary-adapter options. The options
+/// apply on the fallback path only; when the daemon acks, `watch` owns them.
+pub async fn run_emit_with_options(
+    socket: &Path,
+    sessions_root: &Path,
+    payload: String,
+    options: AdapterOptions,
+    agent: Option<AgentIdentity>,
+) -> Result<EmitOutcome> {
     let (message, ack) = match agent {
         Some(agent) => (
             format!(
@@ -99,7 +120,7 @@ pub async fn run_emit_with_agent(
     match forward(socket, &message, ack).await {
         Ok(()) => Ok(EmitOutcome::Forwarded),
         Err(_) => {
-            fallback(sessions_root, &payload, transcript_enabled, agent)?;
+            fallback(sessions_root, &payload, options, agent)?;
             Ok(EmitOutcome::Fallback)
         }
     }
@@ -135,12 +156,12 @@ async fn forward(socket: &Path, payload: &str, expected_ack: u8) -> std::io::Res
 fn fallback(
     sessions_root: &Path,
     payload: &str,
-    transcript_enabled: bool,
+    options: AdapterOptions,
     agent: Option<AgentIdentity>,
 ) -> Result<()> {
     let mut receiver = Receiver::new(SessionStore::new(sessions_root));
     receiver.ingest_with_agent(payload, &SystemClock, agent)?;
-    crate::transcript::ingest_on_stop(&mut receiver, payload, &SystemClock, transcript_enabled);
+    crate::transcript::ingest_on_stop_with(&mut receiver, payload, &SystemClock, options, agent);
     // Last, so the digest sidecar covers the transcript events just appended.
     crate::summary::refresh_on_stop(receiver.store(), payload);
     Ok(())

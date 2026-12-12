@@ -51,6 +51,14 @@ placed after the main `Stop`; that ordering is chosen to pin the final-message
 rule, not observed. The Codex fixture's Bash call has no `agent_id` because the
 Codex docs list none on tool hooks. No subagent run was captured.
 
+`codex-rollout-structured` and `codex-rollout-text-only` (issue #86) are
+**synthetic**: Codex hook payloads plus a hand-written `rollout.jsonl` modelled
+on the openai/codex source (`rust-v0.177.3`; the text-only file follows an older
+format). No Codex rollout was captured. Every `SENTINEL-` string in a rollout is
+prose the adapter must never copy into the store. Call ids are digit
+placeholders (`call_0000000000000001`); `fixtures_lint.rs` applies the same
+sanitization checks to `rollout.jsonl` and checks the synthetic labels.
+
 ## Scenarios
 
 | Directory | Flow | Why it matters |
@@ -63,6 +71,8 @@ Codex docs list none on tool hooks. No subagent run was captured.
 | `claude-subagent/` | **Synthetic**: two workers, one finishing after the main `Stop` | A worker's report is never the session's final message (issue #90) |
 | `codex-subagent/` | **Synthetic**: one worker around an unattributed Bash call | Subagent hooks map instead of becoming `error` events; no inferred attribution |
 | `codex-completed/` | **Synthetic**: successful and failing `cargo test`, both with `PostToolUse` | Codex hooks establish completion, never success; both commands remain `completed` |
+| `codex-rollout-structured/` | **Synthetic**: three Bash calls; rollout with structured exit 0, exit 1 and no exit code, deduped usage, an aborted turn | Rollout exit codes appear beside the hook status as `observed`; hook events are unchanged |
+| `codex-rollout-text-only/` | **Synthetic**: two Bash calls; older rollout with text-only `function_call_output` and `token_count` only | Text output never yields an exit code; usage stays unattributed |
 
 ## Transcript fixture (issue #4)
 

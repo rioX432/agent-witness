@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::codex_rollout::CodexRolloutEvidence;
 use crate::event::{AgentEvent, SCHEMA_VERSION};
 use crate::transcript::SessionUsage;
 
@@ -34,6 +35,12 @@ const USAGE_FILE: &str = "usage.json";
 /// Temporary sibling of [`USAGE_FILE`]; written then renamed so a reader never
 /// observes a torn file.
 const USAGE_TMP_FILE: &str = "usage.json.tmp";
+/// File name for the per-session Codex rollout evidence sidecar (issue #86).
+/// Derived, rebuildable data: observed outcomes, usage accumulators and the
+/// incremental-read cursor. Never authoritative over hook records.
+const CODEX_ROLLOUT_FILE: &str = "codex_rollout.json";
+/// Prefix of the temporary sibling of [`CODEX_ROLLOUT_FILE`] (process id appended).
+const CODEX_ROLLOUT_TMP_PREFIX: &str = "codex_rollout.json.tmp.";
 /// File name for the per-session digest summary sidecar (issue #87). Derived,
 /// rebuildable data owned by the CLI; core only stores and fingerprints it.
 const SUMMARY_FILE: &str = "summary.json";
@@ -364,6 +371,49 @@ impl SessionStore {
         Ok(serde_json::from_slice(&bytes).ok())
     }
 
+    /// Atomically write (overwrite) a session's `codex_rollout.json` sidecar.
+    ///
+    /// Written to a process-unique temp sibling and renamed into place, so a
+    /// reader never sees a torn file and a daemon and a fallback `emit` never
+    /// share a temp file. Creates the session directory if absent.
+    pub fn write_codex_rollout(&self, evidence: &CodexRolloutEvidence) -> Result<(), StoreError> {
+        validate_session_id(&evidence.session)?;
+        let dir = self.session_dir(&evidence.session);
+        fs::create_dir_all(&dir).map_err(|e| StoreError::io(&dir, e))?;
+        let tmp_path = dir.join(format!("{CODEX_ROLLOUT_TMP_PREFIX}{}", std::process::id()));
+        let final_path = dir.join(CODEX_ROLLOUT_FILE);
+        let json = serde_json::to_string_pretty(evidence)?;
+        if let Err(e) = fs::write(&tmp_path, json) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(StoreError::io(&tmp_path, e));
+        }
+        if let Err(e) = fs::rename(&tmp_path, &final_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(StoreError::io(&final_path, e));
+        }
+        Ok(())
+    }
+
+    /// Read a session's `codex_rollout.json` sidecar.
+    ///
+    /// `Ok(None)` when absent (no rollout evidence: the adapter is off, the
+    /// session is not Codex, or no `Stop` has run yet). A malformed file also
+    /// degrades to `Ok(None)`: it is derived data and is rebuilt from the
+    /// rollout on the next read, and a reader shows no rollout evidence meanwhile.
+    pub fn read_codex_rollout(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<CodexRolloutEvidence>, StoreError> {
+        validate_session_id(session_id)?;
+        let path = self.session_dir(session_id).join(CODEX_ROLLOUT_FILE);
+        let bytes = match fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(StoreError::io(&path, e)),
+        };
+        Ok(serde_json::from_slice(&bytes).ok())
+    }
+
     /// Fingerprint a session's source logs without reading them in full.
     ///
     /// A missing log fingerprints as `exists: false`, so a summary written for a
@@ -451,7 +501,7 @@ fn fingerprint_file(path: &Path) -> Result<FileFingerprint, StoreError> {
 }
 
 /// FNV-1a 64-bit hash. Deterministic across platforms and toolchains.
-fn fnv1a64(bytes: &[u8]) -> u64 {
+pub fn fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(FNV1A_OFFSET, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(FNV1A_PRIME)
     })
@@ -794,6 +844,29 @@ mod tests {
         let back = store.read_usage("sess-ow").unwrap().unwrap();
         assert_eq!(back.per_model.len(), 1);
         assert_eq!(back.per_model[0].input_tokens, 10);
+    }
+
+    #[test]
+    fn codex_rollout_sidecar_round_trips_and_degrades_when_corrupt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(tmp.path());
+        assert_eq!(store.read_codex_rollout("sess-cx").unwrap(), None);
+
+        let mut evidence = CodexRolloutEvidence::new("sess-cx");
+        evidence.cli_versions.push("0.177.3".into());
+        store.write_codex_rollout(&evidence).unwrap();
+        assert_eq!(store.read_codex_rollout("sess-cx").unwrap(), Some(evidence));
+
+        fs::write(
+            tmp.path().join("sess-cx").join(CODEX_ROLLOUT_FILE),
+            "{ torn",
+        )
+        .unwrap();
+        assert_eq!(store.read_codex_rollout("sess-cx").unwrap(), None);
+        assert!(store.read_codex_rollout("../escape").is_err());
+        assert!(store
+            .write_codex_rollout(&CodexRolloutEvidence::new("../escape"))
+            .is_err());
     }
 
     #[test]

@@ -129,6 +129,31 @@ fn contains_raw_toolu_id(s: &str) -> bool {
     false
 }
 
+/// Detect a raw Codex call id (`"call_` + base62). Fixtures use all-digit
+/// placeholders; the JSON key `"call_id"` is not an id and is skipped.
+fn contains_raw_call_id(s: &str) -> bool {
+    const KEY_SUFFIX: &[u8] = b"id";
+    let b = s.as_bytes();
+    let needle = b"\"call_";
+    if b.len() < needle.len() {
+        return false;
+    }
+    for start in 0..=b.len() - needle.len() {
+        if &b[start..start + needle.len()] == needle {
+            let run_start = start + needle.len();
+            let mut i = run_start;
+            while i < b.len() && is_word_byte(b[i]) {
+                i += 1;
+            }
+            let run = &b[run_start..i];
+            if run != KEY_SUFFIX && run.iter().any(u8::is_ascii_alphabetic) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Detect a `/home/<name>` path whose first segment is anything other than the
 /// sanitizer's `user` placeholder. Catches leaked Linux home paths (and thus
 /// path-embedded usernames) regardless of which machine runs this test.
@@ -204,6 +229,8 @@ fn required_scenarios_present() {
         "claude-tool-failure",
         "claude-subagent",
         "codex-subagent",
+        "codex-rollout-structured",
+        "codex-rollout-text-only",
     ] {
         assert!(
             names.iter().any(|n| n == required),
@@ -371,8 +398,70 @@ fn fixtures_contain_no_unsanitized_data() {
                 !contains_raw_toolu_id(line),
                 "{scenario} line {ln}: raw tool_use_id left unsanitized"
             );
+            assert!(
+                !contains_raw_call_id(line),
+                "{scenario} line {ln}: raw Codex call id left unsanitized"
+            );
         }
     }
+}
+
+/// Codex rollout fixtures (issue #86): synthetic, labelled as such, and held
+/// to the same sanitization gate as hook payloads.
+#[test]
+fn rollout_fixtures_are_synthetic_and_sanitized() {
+    let identity = env_identity_tokens();
+    for scenario in ["codex-rollout-structured", "codex-rollout-text-only"] {
+        let path = fixtures_root().join(scenario);
+        let provenance: Value =
+            serde_json::from_str(&fs::read_to_string(path.join("provenance.json")).unwrap())
+                .unwrap();
+        assert_eq!(provenance["provenance"], "synthetic", "{scenario}");
+        assert_eq!(
+            provenance["rollout"]["provenance"], "synthetic",
+            "{scenario}"
+        );
+        assert!(provenance.get("captured_with").is_none(), "{scenario}");
+        let hooks = load_lines(&path.join("hooks.jsonl"));
+        assert_eq!(
+            provenance["event_count"].as_u64().unwrap() as usize,
+            hooks.len(),
+            "{scenario}"
+        );
+        let rollout = load_lines(&path.join("rollout.jsonl"));
+        assert_eq!(
+            provenance["rollout"]["line_count"].as_u64().unwrap() as usize,
+            rollout.len(),
+            "{scenario}"
+        );
+        for (i, line) in rollout.iter().enumerate() {
+            let ln = i + 1;
+            let value: Value = serde_json::from_str(line)
+                .unwrap_or_else(|e| panic!("{scenario} rollout line {ln}: invalid JSON: {e}"));
+            assert!(value["type"].is_string(), "{scenario} rollout line {ln}");
+            for bad in FORBIDDEN_SUBSTRINGS {
+                assert!(!line.contains(bad), "{scenario} rollout line {ln}: {bad:?}");
+            }
+            for token in &identity {
+                assert!(!contains_word(line, token), "{scenario} rollout line {ln}");
+            }
+            assert!(
+                !contains_non_placeholder_home(line),
+                "{scenario} rollout line {ln}"
+            );
+            assert!(!contains_hex_uuid(line), "{scenario} rollout line {ln}");
+            assert!(!contains_raw_toolu_id(line), "{scenario} rollout line {ln}");
+            assert!(!contains_raw_call_id(line), "{scenario} rollout line {ln}");
+        }
+    }
+}
+
+#[test]
+fn raw_call_id_scanner_flags_real_ids_but_not_the_key_or_placeholders() {
+    assert!(contains_raw_call_id(r#"{"call_id":"call_Ab12Cd"}"#));
+    assert!(!contains_raw_call_id(
+        r#"{"call_id":"call_0000000000000001"}"#
+    ));
 }
 
 /// Canary + honest-observation check: in the failure scenario a failed Bash tool

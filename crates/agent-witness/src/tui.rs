@@ -18,7 +18,8 @@
 use std::time::Duration;
 
 use agent_witness_core::{
-    session_agent, AgentIdentity, Attribution, SessionRead, SessionStore, Source,
+    session_agent, AgentIdentity, Attribution, CodexRolloutEvidence, SessionRead, SessionStore,
+    Source,
 };
 use anyhow::Result;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
@@ -31,7 +32,7 @@ use serde_json::Value;
 
 use crate::terminal::init as init_terminal;
 use crate::timefmt::{format_duration_ms, format_offset_ms, format_utc};
-use crate::timeline::{build_timeline, tool_call_count, TimelineEntry};
+use crate::timeline::{attach_observed_outcomes, build_timeline, tool_call_count, TimelineEntry};
 
 use crate::report::{agent_label, is_configured_claude};
 
@@ -76,6 +77,9 @@ pub struct TuiApp {
     pub skipped_lines: usize,
     /// Set when the user asks to quit.
     pub should_quit: bool,
+    /// Secondary Codex rollout evidence (opt-in adapter), shown beside hook
+    /// statuses in the detail pane. `None` when no sidecar exists.
+    pub rollout: Option<CodexRolloutEvidence>,
 }
 
 impl TuiApp {
@@ -93,6 +97,23 @@ impl TuiApp {
             tool_count: tool_call_count(&read.events),
             skipped_lines: read.skipped_lines,
             should_quit: false,
+            rollout: None,
+        }
+    }
+
+    /// Attach (or replace) the session's Codex rollout evidence. Hook rows
+    /// are never rewritten; outcomes are attached by exact call id.
+    pub fn set_rollout(&mut self, rollout: Option<CodexRolloutEvidence>) {
+        self.rollout = rollout;
+        self.reattach_observed();
+    }
+
+    fn reattach_observed(&mut self) {
+        for entry in &mut self.entries {
+            entry.observed = None;
+        }
+        if let Some(evidence) = &self.rollout {
+            attach_observed_outcomes(&mut self.entries, evidence);
         }
     }
 
@@ -102,6 +123,7 @@ impl TuiApp {
         let was_at_tail = self.selected + 1 >= self.entries.len().max(1);
         self.agent = session_agent(&read.events);
         self.entries = build_timeline(&read.events);
+        self.reattach_observed();
         if let Some(first) = read.events.first() {
             self.base_ts = first.ts;
         }
@@ -295,8 +317,8 @@ fn detail_text(entry: &TimelineEntry) -> String {
     if let Some(raw_ref) = entry.call.raw_event_ref.as_deref() {
         out.push_str(&format!("raw_ref: {raw_ref}\n"));
     }
-    if let Some(status) = entry.tool_status {
-        out.push_str(&format!("status: {}", status.label()));
+    if let Some(status) = entry.status_text() {
+        out.push_str(&format!("status: {status}"));
         if let Some(duration) = entry.duration_ms {
             out.push_str(&format!(" · duration: {}", format_duration_ms(duration)));
         }
@@ -370,14 +392,20 @@ fn source_word(source: Source) -> &'static str {
 /// grow-and-refresh logic (issue #19).
 pub fn poll_update(app: &mut TuiApp, store: &SessionStore, session_id: &str) -> Result<bool> {
     let fresh = store.read(session_id)?;
+    // The rollout sidecar is written at Stop, possibly after the last event,
+    // so it is checked independently of log growth.
+    let rollout = store.read_codex_rollout(session_id).ok().flatten();
+    let rollout_changed = rollout != app.rollout;
     // Only rebuild when the log actually grew or gained corrupt lines, to avoid
     // needless churn while idle.
-    if fresh.events.len() != app.event_count || fresh.skipped_lines != app.skipped_lines {
+    let grew = fresh.events.len() != app.event_count || fresh.skipped_lines != app.skipped_lines;
+    if grew {
         app.update(&fresh);
-        Ok(true)
-    } else {
-        Ok(false)
     }
+    if rollout_changed {
+        app.set_rollout(rollout);
+    }
+    Ok(grew || rollout_changed)
 }
 
 /// Run the interactive viewer against a stored session. Owns the terminal
@@ -387,6 +415,7 @@ pub fn poll_update(app: &mut TuiApp, store: &SessionStore, session_id: &str) -> 
 pub fn run_show(store: &SessionStore, session_id: &str, follow: bool) -> Result<()> {
     let read = store.read(session_id)?;
     let mut app = TuiApp::new(session_id, &read);
+    app.set_rollout(store.read_codex_rollout(session_id).ok().flatten());
     app.follow = follow;
 
     let mut terminal = init_terminal("show", "agent-witness report")?;

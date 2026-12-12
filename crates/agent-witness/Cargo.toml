@@ -20,6 +20,9 @@ tokio = { workspace = true }
 ratatui = { workspace = true }
 base64 = "0.22.1"
 jiff = "1.1.1"
+# Pure-Rust zstd decoder for `.jsonl.zst` Codex rollouts (no C toolchain, keeps
+# cross-compilation simple). Encoder is used by tests only.
+ruzstd = "0.9.1"
 
 [dev-dependencies]
 tempfile.workspace = true

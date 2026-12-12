@@ -39,7 +39,10 @@ Two properties are load-bearing:
 - **Hooks are the canonical source** ([ADR-0001](docs/adr/0001-hooks-as-canonical-source.md)).
   The hook input is persisted with explicit omissions where applicable; normalized
   hook events link back via `raw_event_ref`. The transcript adapter is a best-effort *secondary*
-  source and can never break hooks-based recording.
+  source and can never break hooks-based recording. The opt-in Codex rollout adapter
+  (`codex_rollout_v1`, [docs/codex-rollout.md](docs/codex-rollout.md)) is secondary too: it
+  writes a `codex_rollout.json` sidecar and `usage.json`, never events, and report/TUI show
+  its exit codes beside the hook status.
 - **No daemon required.** `emit` falls back to writing the store directly when the
   socket is absent. `watch` adds a single-writer ingest path and a one-byte
   persistence ack (at-least-once delivery), but recording works without it.
@@ -57,12 +60,14 @@ crates/
     src/selector.rs     # @last / @N / @project: / @live: / id-prefix resolution
     src/liveness.rs     # pure "is this session running?" rule (store scan only)
     src/transcript/     # versioned best-effort transcript adapter (transcript_v1)
+    src/codex_rollout/  # pure, versioned Codex rollout parser (codex_rollout_v1; opt-in)
   agent-witness/      # binary: CLI (clap derive) + ratatui TUI
     src/init.rs         # settings.json hooks registration (idempotent, merge-safe, backup)
     src/skill.rs        # /witness skill install (marker-owned file, same contract as init)
     src/statusline.rs   # statusLine segment + wrap/restore install (init --statusline)
     src/backup.rs       # shared timestamped-backup naming for init + skill
     src/emit.rs         # hook bridge: stdin -> socket, store fallback
+    src/codex_rollout.rs # rollout file I/O: exact path, .zst, incremental cursor
     src/watch.rs        # unix socket server daemon
     src/ls.rs           # session table (+ --live filter, STATE column)
     src/tui.rs          # timeline view (show), detail pane, follow mode

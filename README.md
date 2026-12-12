@@ -143,6 +143,14 @@ A best-effort transcript adapter fills in what hooks never surface (assistant
 prose between tool calls) as `observed`-attribution events — disable with
 `--no-transcript` for a hooks-only canonical record. Details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+For Codex, an opt-in rollout adapter (`emit --agent codex --codex-rollout`) reads
+the session's rollout file (the hook's `transcript_path`) for structured exit
+codes, model, token usage and aborted turns. Exit codes are shown beside the
+hook status, e.g. `completed (exit 1, observed from rollout)`, and never
+rewrite it; text-only tool output stays `exit unknown`. No prompt, reasoning or
+command output is copied. It is off by default because it has only been tested
+against synthetic fixtures. Details: [docs/codex-rollout.md](docs/codex-rollout.md).
+
 ## Flagged commands
 
 `report` surfaces a **Flagged commands** section for recorded shell commands

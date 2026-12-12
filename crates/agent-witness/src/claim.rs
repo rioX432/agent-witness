@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::file_refs::file_references;
 use crate::testcmd::classify_command;
-use crate::timeline::{build_timeline, TimelineEntry, ToolStatus};
+use crate::timeline::{build_timeline, ObservedOutcomeView, TimelineEntry, ToolStatus};
 
 /// `tool_input` field naming a shell command (Bash).
 const FIELD_COMMAND: &str = "command";
@@ -61,6 +61,10 @@ pub struct TestCommandRun {
     pub status: &'static str,
     /// Attribution of the call (ADR-0002).
     pub attribution: Attribution,
+    /// Codex rollout outcome for this call, shown beside `status`, never in it.
+    /// Cues read `status` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed: Option<ObservedOutcomeView>,
 }
 
 /// A test-like path referenced by an edit call, not a confirmed change.
@@ -153,6 +157,7 @@ fn collect_test_commands(entries: &[TimelineEntry]) -> Vec<TestCommandRun> {
                     .map(ToolStatus::json_label)
                     .unwrap_or("no-result"),
                 attribution: entry.attribution,
+                observed: entry.observed.as_ref().map(ObservedOutcomeView::from),
             })
         })
         .collect()

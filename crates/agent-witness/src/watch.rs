@@ -24,6 +24,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::emit::decode_message;
+use crate::transcript::AdapterOptions;
 
 /// Run the socket server until `shutdown` resolves.
 ///
@@ -35,6 +36,27 @@ pub async fn run_watch<F>(
     sessions_root: &Path,
     clock: Arc<dyn Clock + Send + Sync>,
     transcript_enabled: bool,
+    shutdown: F,
+) -> Result<()>
+where
+    F: Future<Output = ()>,
+{
+    run_watch_with_options(
+        socket,
+        sessions_root,
+        clock,
+        AdapterOptions::transcript_only(transcript_enabled),
+        shutdown,
+    )
+    .await
+}
+
+/// [`run_watch`] with explicit secondary-adapter options.
+pub async fn run_watch_with_options<F>(
+    socket: &Path,
+    sessions_root: &Path,
+    clock: Arc<dyn Clock + Send + Sync>,
+    options: AdapterOptions,
     shutdown: F,
 ) -> Result<()>
 where
@@ -57,7 +79,7 @@ where
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _addr)) => {
-                        handle_connection(stream, &mut receiver, clock.as_ref(), transcript_enabled).await;
+                        handle_connection(stream, &mut receiver, clock.as_ref(), options).await;
                     }
                     Err(e) => {
                         // Transient accept error: log and keep serving.
@@ -85,7 +107,7 @@ async fn handle_connection(
     receiver: &mut Receiver,
     // `+ Sync` keeps this future Send so run_watch can run under tokio::spawn.
     clock: &(dyn Clock + Sync),
-    transcript_enabled: bool,
+    options: AdapterOptions,
 ) {
     let mut bytes = Vec::new();
     if let Err(e) = stream.read_to_end(&mut bytes).await {
@@ -112,7 +134,7 @@ async fn handle_connection(
             }
             // Best-effort transcript supplement after the canonical hook is
             // durable; isolated so it never affects the ack or recording.
-            crate::transcript::ingest_on_stop(receiver, &payload, clock, transcript_enabled);
+            crate::transcript::ingest_on_stop_with(receiver, &payload, clock, options, agent);
             // Digest summary sidecar (issue #87), after the transcript so it
             // covers those events too; isolated like the transcript adapter.
             crate::summary::refresh_on_stop(receiver.store(), &payload);

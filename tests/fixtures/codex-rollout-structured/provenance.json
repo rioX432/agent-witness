@@ -1,0 +1,27 @@
+{
+  "scenario": "codex-rollout-structured",
+  "provenance": "synthetic",
+  "description": "Codex Bash hooks for three commands plus a hand-written rollout.jsonl modelled on the rollout format with structured CommandExecution outcomes (exit 0, exit 1, no exit code).",
+  "hook_payload_schema": 1,
+  "contract_source": "https://learn.chatgpt.com/docs/hooks",
+  "sanitized_by": "Hand-authored with fixture placeholders; checked by fixtures_lint.rs",
+  "event_count": 8,
+  "event_sequence": [
+    "SessionStart",
+    "PreToolUse(Bash, cargo test --lib)",
+    "PostToolUse(Bash, cargo test --lib)",
+    "PreToolUse(Bash, cargo test --test missing_target)",
+    "PostToolUse(Bash, cargo test --test missing_target)",
+    "PreToolUse(Bash, cargo fmt --check)",
+    "PostToolUse(Bash, cargo fmt --check)",
+    "Stop"
+  ],
+  "rollout": {
+    "provenance": "synthetic",
+    "format_source": "https://github.com/openai/codex/tree/rust-v0.177.3/codex-rs (commit 58a34cdec07973026e933ce8ee6d436df11d22b9)",
+    "modelled_cli_version": "0.177.3",
+    "line_count": 15,
+    "description": "Paginated-history rollout as written by the CLI version modelled here: session_meta, turn_context (model), event_msg item_completed CommandExecution items keyed by the hook call id, token_usage_record lines (one duplicated to exercise dedupe), turn_aborted, an outcome for a call id with no hook, one unrecognized line type and a cumulative token_count."
+  },
+  "notes": "Synthetic, not a real capture: no Codex rollout was available. Every SENTINEL- string is prose (prompt, reasoning, instructions, agent message, command output) that the adapter must never copy into the store. Call ids are digit placeholders."
+}

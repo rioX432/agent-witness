@@ -8,6 +8,7 @@ mod backup;
 mod file_refs;
 
 pub mod claim;
+pub mod codex_rollout;
 pub mod digest;
 pub mod emit;
 pub mod flags;
