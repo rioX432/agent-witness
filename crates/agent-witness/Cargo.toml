@@ -23,6 +23,9 @@ jiff = "1.1.1"
 # Pure-Rust zstd decoder for `.jsonl.zst` Codex rollouts (no C toolchain, keeps
 # cross-compilation simple). Encoder is used by tests only.
 ruzstd = "0.9.1"
+# SHA-256 content digests and the evidence-bundle hash chain (#100). Already in
+# the lockfile through a transitive dependency; no network or signing code.
+sha2 = "0.10.9"
 
 [dev-dependencies]
 tempfile.workspace = true

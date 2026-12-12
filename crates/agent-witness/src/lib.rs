@@ -14,6 +14,7 @@ pub mod codex_rollout;
 pub mod digest;
 pub mod doctor;
 pub mod emit;
+pub mod evidence;
 pub mod export;
 pub mod flags;
 pub mod init;

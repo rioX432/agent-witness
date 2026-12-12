@@ -91,6 +91,7 @@ crates/
     src/testcmd.rs      # pure test/build/lint command classifier (flags.rs-style)
     src/repo.rs         # digest repository/task resolution: worktree path rule, .git read at digest time
     src/tasks.rs        # tasks / tasks show / tasks bind: declared lineage view (ADR-0010)
+    src/evidence/       # experimental revision-bound evidence bundle, attest, verify, hash chain (ADR-0012)
 tests/fixtures/       # sanitized real-session hook/transcript JSONL (golden inputs)
 tools/fixtures/       # capture.sh + sanitize.py + checklist (fixture pipeline)
 docs/adr/             # architecture decision records
@@ -137,7 +138,8 @@ runs exactly the same gate.
 | [0008](docs/adr/0008-citation-references.md) | Versioned `aw:v1:` evidence references (full session id + `raw_event_ref`) and a read-only citation existence check (proposed) |
 | [0010](docs/adr/0010-task-run-lineage.md) | Declared `task_context` v1 (env opt-in or `tasks bind`) in a per-session sidecar; read-only `tasks` view keeping declared / observed / inferred apart (proposed) |
 | [0011](docs/adr/0011-otel-interop-export-first.md) | OpenTelemetry interop: offline OTLP/JSON export first; no import, no production exporter, no Agent Trace export yet (proposed) |
+| [0012](docs/adr/0012-revision-bound-evidence-bundles.md) | Experimental revision-bound evidence bundles: declared criteria, typed external attestations, statuses bound to the revision read at bundle time, unsigned hash chain and offline verifier; no execution, upload or enforcement (proposed) |
 
 ## Proposed evolution (not implemented)
 
-See [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-evidence-infrastructure.md). Keep hook evidence canonical for the hook source, adapters independently labelled, and all derived indexes rebuildable. An explicit task/run contract links sessions (declared context and a read-only view shipped as proposed in ADR-0010); revision-bound manifests can reference independent checks and artifacts; sanitized exporters feed external dashboards. No source is elevated into semantic correctness. A task orchestrator or reviewer remains outside this library/CLI. Schema and privacy-default changes require maintainer review.
+See [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-evidence-infrastructure.md). Keep hook evidence canonical for the hook source, adapters independently labelled, and all derived indexes rebuildable. An explicit task/run contract links sessions (declared context and a read-only view shipped as proposed in ADR-0010); revision-bound manifests can reference independent checks and artifacts (an experimental read-only bundle shipped as proposed in ADR-0012); sanitized exporters feed external dashboards. No source is elevated into semantic correctness. A task orchestrator or reviewer remains outside this library/CLI. Schema and privacy-default changes require maintainer review.
