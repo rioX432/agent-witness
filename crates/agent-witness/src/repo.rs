@@ -117,6 +117,12 @@ pub fn resolve_from_path(cwd: &str) -> Option<RepoResolution> {
     })
 }
 
+/// Rules 1 and 4 only: the recorded-path rule, else the recorded cwd itself.
+/// Touches no filesystem, so the result depends on the record alone.
+pub fn resolve_without_fs(cwd: &str) -> RepoResolution {
+    resolve_from_path(cwd).unwrap_or_else(|| RepoResolution::recorded_cwd(cwd))
+}
+
 /// Resolve with rules 1-3 against the current filesystem, falling back to the
 /// recorded cwd (rule 4). Never fails: an unreadable path is simply unresolved.
 pub fn resolve(cwd: &str) -> RepoResolution {

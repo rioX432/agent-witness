@@ -27,7 +27,7 @@ real demand, not feature count.
 |---|---|
 | Claude Code and Codex hook capture; JSONL, optional daemon | Real-version compatibility/health (#97); Codex rollout (#86) |
 | TUI, Markdown/JSON reports, selectors, digest, inventory | Scalable summaries (#87), repo/task grouping (#88), waiting/intervention ledger (#89) |
-| Direct/observed/inferred, raw references, claim panel | Stable citation resolution (#79), explicit task/run lineage (#99), revision-bound manifest (#100) |
+| Direct/observed/inferred, raw references, claim panel; declared `task_context` v1 and read-only `tasks` view (#99, ADR-0010 proposed) | Stable citation resolution (#79), live validation of env propagation into hooks (#97), revision-bound manifest (#100) |
 | Subagent tool calls and waiting signals | Explicit nested relationships (#90); live validation (#97) |
 | Local raw storage; signal-text omission; opt-in `minimal` capture, owner-only new files, deliberate `prune`, minimized `export` (#98, ADR-0007 proposed) | Maintainer decision on defaults (e.g. `minimal` by default, automatic retention) |
 | Internal event schema | Standards mapping and local export spike (#101) |
