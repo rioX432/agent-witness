@@ -636,6 +636,33 @@ fn harness_eval_corpus_is_synthetic_sanitized_and_consistent() {
     listed.sort();
     assert_eq!(listed, on_disk, "provenance.json lists every case dir");
 
+    // Every corpus file, not only the hook lines and env values: the ledgers,
+    // outcomes and expected facts are committed too, so their raw text gets
+    // the same sanitization gate.
+    let mut scanned = 0;
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("json" | "jsonl")
+            ) {
+                let text = fs::read_to_string(&path).unwrap();
+                let label = path.strip_prefix(&root).unwrap().display().to_string();
+                assert_sanitized(&format!("harness-eval/{label}"), &text, &identity);
+                scanned += 1;
+            }
+        }
+    }
+    assert_eq!(
+        scanned,
+        1 + 4 * cases.len(),
+        "provenance + 4 files per case"
+    );
+
     for case in cases {
         let dir = root.join(case);
         let ledger = read_json(dir.join("case.json"));

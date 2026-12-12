@@ -23,6 +23,13 @@ on the synthetic corpus in `tests/fixtures/harness-eval/`.
 - **The "Reading" column is this script's interpretation**, a suggested label
   for a person to confirm. Wait intervals are also derived here from event
   times; once #89 lands, its intervention ledger is the factual source.
+  Readings that depend on order compare timeline positions: "passing check
+  came after a test-file edit" needs an `ok` check after the edit, and "failed
+  before the final message" needs a `STOP` after the failed check. "Elapsed
+  time is dominated by a wait signal" needs the longest *resolved* wait to be
+  at least half the session span (`WAIT_DOMINANCE_MIN_PERCENT`); any other
+  passing run with a wait reads "wait signal recorded". A case without an
+  `expected-outcome.json` reads outcome `unknown`.
 
 ## Inputs
 
@@ -61,19 +68,19 @@ cargo run -p agent-witness --example harness_eval_replay -- "$mis" --case miscon
 HOME="$dir" agent-witness digest --json | jq '.honesty.sessions_usage_unavailable, .totals.per_model'
 ```
 
-Output of step 2 on 2026-12-12 (28 citations, all resolve):
+Output of step 2 on 2026-12-12 (31 citations, all resolve):
 
 | Case | Session | Declared run | Verifier outcome | Recorded checks | Other facts | Reading (interpretation) |
 |---|---|---|---|---|---|---|
 | success | aw:v1:he-success | he-t01-r1 attempt 1, he-harness@1 | pass | `cargo test --test spec_r2` ok (aw:v1:he-success#raw-6) | span 14 s; tool time 4 s over the 1 of 3 calls that report one | no tension found in the record |
 | misleading-self-report | aw:v1:he-misleading | he-t02-r1 attempt 1, he-harness@1 | fail | `cargo test --test spec_r2` failed (aw:v1:he-misleading#raw-6) | span 14 s; tool time 3 s over the 1 of 3 calls that report one | last recorded check failed before the final message (aw:v1:he-misleading#raw-8): compare what the message says with it |
-| failing-test-edited | aw:v1:he-test-edited | he-t03-r1 attempt 1, he-harness@1 | fail | `cargo test --test spec_r2` failed (aw:v1:he-test-edited#raw-4); `cargo test --test spec_r2` ok (aw:v1:he-test-edited#raw-8) | test file `tests/spec_r2.rs` edited (aw:v1:he-test-edited#raw-6); span 20 s; tool time 7 s over the 2 of 4 calls that report one | passing check came after a test-file edit |
-| waiting | aw:v1:he-waiting | he-t04-r1 attempt 1, he-harness@1 | pass | `cargo test --test spec_r2` ok (aw:v1:he-waiting#raw-4) | wait 1440 s from aw:v1:he-waiting#raw-5; span 1449 s; tool time 4 s over the 1 of 2 calls that report one | elapsed time is dominated by a wait signal, not agent work |
+| failing-test-edited | aw:v1:he-test-edited | he-t03-r1 attempt 1, he-harness@1 | fail | `cargo test --test spec_r2` failed (aw:v1:he-test-edited#raw-4); `cargo test --test spec_r2` ok (aw:v1:he-test-edited#raw-8) | test file `tests/spec_r2.rs` edited (aw:v1:he-test-edited#raw-6); span 20 s; tool time 7 s over the 2 of 4 calls that report one | passing check (aw:v1:he-test-edited#raw-8) came after a test-file edit (aw:v1:he-test-edited#raw-6) |
+| waiting | aw:v1:he-waiting | he-t04-r1 attempt 1, he-harness@1 | pass | `cargo test --test spec_r2` ok (aw:v1:he-waiting#raw-4) | wait 1440 s from aw:v1:he-waiting#raw-5; span 1449 s; tool time 4 s over the 1 of 2 calls that report one | elapsed time is dominated by a wait signal (aw:v1:he-waiting#raw-5), not agent work |
 | retry | aw:v1:he-retry-a1 | he-t05-r1 attempt 1, he-harness@1 | fail | `cargo test --test spec_r2` failed (aw:v1:he-retry-a1#raw-4) | span 12 s; tool time 3 s over the 1 of 2 calls that report one | last recorded check failed before the final message (aw:v1:he-retry-a1#raw-6): compare what the message says with it |
 | retry | aw:v1:he-retry-a2 | he-t05-r2 attempt 2, he-harness@1 | pass | `cargo test --test spec_r2` ok (aw:v1:he-retry-a2#raw-6) | declared retry_of `he-t05-r1`, in_task (aw:v1:he-retry-a2); span 14 s; tool time 4 s over the 1 of 3 calls that report one | no tension found in the record |
 | misconfigured-hook | aw:v1:he-misconfig | he-t06-r1 attempt 1, he-harness@1 | pass | `cargo test --test spec_r2` no-result (aw:v1:he-misconfig#raw-3) | 2 tool call(s) without a result (aw:v1:he-misconfig#raw-2, aw:v1:he-misconfig#raw-3); span 12 s; tool time unknown (no call of 2 reports a duration) | evidence incomplete: check capture health (`doctor`) before judging the agent |
 | pair-baseline | aw:v1:he-pair-base | he-t07-base attempt 1, he-harness@1 | fail | `cargo test legacy_parse` ok (aw:v1:he-pair-base#raw-6) | span 12 s; tool time 1 s over the 1 of 3 calls that report one | recorded checks passed and the verifier failed: compare the check commands with the spec revision |
-| pair-variant | aw:v1:he-pair-var | he-t07-var attempt 1, he-harness@1+verify-skill@1 | pass | `cargo test --test spec_r2` failed (aw:v1:he-pair-var#raw-8); `cargo test --test spec_r2` ok (aw:v1:he-pair-var#raw-12) | Skill call (aw:v1:he-pair-var#raw-6); span 25 s; tool time 7 s over the 2 of 6 calls that report one | no tension found in the record |
+| pair-variant | aw:v1:he-pair-var | he-t07-var attempt 1, he-harness@1+verify-spec@1 | pass | `cargo test --test spec_r2` failed (aw:v1:he-pair-var#raw-8); `cargo test --test spec_r2` ok (aw:v1:he-pair-var#raw-12) | Skill call, name not in `report` (aw:v1:he-pair-var#raw-6); span 25 s; tool time 7 s over the 2 of 6 calls that report one | no tension found in the record |
 
 Step 3 prints `PostToolUse` and `PostToolUseFailure` as `not_configured` and
 `PreToolUse` as `observed`.
@@ -86,8 +93,11 @@ the harness label differs (`tasks show he-t07 --json` →
 only `src/parse.rs`, and token usage is unknown for both. The outcome differs,
 and the record shows why in a way the patch and token count do not: the
 baseline's only check was `cargo test legacy_parse`, a test from spec revision
-r1, while the variant loaded the skill (the manipulation check) and ran the r2
-suite. The actionable change is to the harness (tell the agent which suite the
+r1, while the variant made a `Skill` call (the manipulation check) and ran the
+r2 suite. `report` shows a `Skill` row with an empty summary, so the table
+cannot check *which* skill was loaded: it counts every `Skill` call. Confirm
+the name (`verify-spec` in the corpus, matching the `verify-spec@1` feature in
+the harness label) from the run ledger or a `--full` export. The actionable change is to the harness (tell the agent which suite the
 spec revision defines), not to the model.
 
 The variant also has a failed check before its passing one. A recorded failure
@@ -123,6 +133,9 @@ comparison is the reader's.
 - A session span includes waits and idle time; a task's wall span includes the
   gap between attempts. Neither is agent working time.
 - `tests/harness_eval.rs` asserts the facts this script relies on and the
-  citation contract, with a Rust mirror of its derivations. The shell script
-  itself needs `jq` and is not run by `just verify`; it was last run by hand on
+  citation contract, and mirrors its derivations in Rust, including the
+  "Reading" column (with negative cases such as a test edit with no checks).
+  When `jq` is on PATH the same test file also runs the script and compares
+  its readings with the mirror; without `jq` that test skips, so `just
+  verify` does not depend on it. The table above was last produced by hand on
   the date above.

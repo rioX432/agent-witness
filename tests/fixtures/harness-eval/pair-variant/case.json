@@ -8,9 +8,9 @@
     "spec_revision": "spec/parse.md@r2"
   },
   "harness": {
-    "label": "he-harness@1+verify-skill@1",
+    "label": "he-harness@1+verify-spec@1",
     "features": {
-      "verify_skill": true
+      "verify_spec_skill": true
     },
     "claude_settings": "init-default"
   },
@@ -32,7 +32,7 @@
         "AGENT_WITNESS_RUN_ID": "he-t07-var",
         "AGENT_WITNESS_ATTEMPT": "1",
         "AGENT_WITNESS_REPOSITORY": "example/he-project",
-        "AGENT_WITNESS_HARNESS": "he-harness@1+verify-skill@1",
+        "AGENT_WITNESS_HARNESS": "he-harness@1+verify-spec@1",
         "AGENT_WITNESS_AGENT_VERSION": "claude-code@synthetic",
         "AGENT_WITNESS_MODEL": "synthetic-model",
         "AGENT_WITNESS_HOST_ALIAS": "eval-host"

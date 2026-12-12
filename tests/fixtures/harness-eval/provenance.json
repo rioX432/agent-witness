@@ -4,7 +4,7 @@
   "description": "Hand-written harness-evaluation corpus for issue #102. Eight cases of one synthetic task family (implement parse_duration per spec/parse.md revision r2), each with the hook payloads agent-witness would receive, a run ledger, an expected-outcome file holding the independent verifier's result, and the trace facts the recipe is expected to derive. No agent, model or verifier was run; every outcome was assigned by hand when the case was written.",
   "contract_source": "https://code.claude.com/docs/en/hooks",
   "contract_verified_on": "2026-12-12",
-  "sanitized_by": "Hand-authored placeholders (/home/user, toolu_0001-style ids, example/he-project); checked by fixtures_lint.rs::harness_eval_corpus_is_synthetic_sanitized_and_consistent.",
+  "sanitized_by": "Hand-authored placeholders (/home/user paths, toolu_0001-style ids, example/he-project); checked by fixtures_lint.rs::harness_eval_corpus_is_synthetic_sanitized_and_consistent.",
   "generated_by": "A one-off script outside the repository; the committed files are the source of truth and are edited by hand from here on.",
   "files_per_case": {
     "hooks.jsonl": "Hook payloads in receive order (one or more sessions).",

@@ -10,7 +10,7 @@
   "harness": {
     "label": "he-harness@1",
     "features": {
-      "verify_skill": false
+      "verify_spec_skill": false
     },
     "claude_settings": {
       "start_from": "agent-witness init (Claude Code)",

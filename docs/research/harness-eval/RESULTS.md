@@ -15,7 +15,7 @@ Protocol: [PROTOCOL.md](PROTOCOL.md). Recipe:
 | Synthetic corpus: 8 cases, 9 sessions, 83 hook lines, a run ledger, an independent outcome and the expected facts per case | `tests/fixtures/harness-eval/` |
 | Replay into a throwaway HOME through the calls `emit` makes | `crates/agent-witness/examples/harness_eval_replay/` |
 | Analysis script: per-run table with `aw:v1:` citations | `tools/harness-eval/analyze.sh` |
-| Tests of the facts the script relies on | `crates/agent-witness/tests/harness_eval.rs` (7 tests) |
+| Tests of the facts the script relies on | `crates/agent-witness/tests/harness_eval.rs` (10 tests) |
 | Corpus lint (synthetic label, sanitization, ledger consistency) | `crates/witness-core/tests/fixtures_lint.rs::harness_eval_corpus_is_synthetic_sanitized_and_consistent` |
 
 No agent-witness source file changed. The corpus cases map to the issue's
@@ -29,7 +29,7 @@ the baseline and variant of one task with one harness feature (a
 ## Commands actually run
 
 On the synthetic corpus only, as listed in the recipe: the replay example,
-`analyze.sh`, `check-citations` (28 citations, 28 resolve), `doctor --json`
+`analyze.sh`, `check-citations` (31 citations, 31 resolve), `doctor --json`
 on the misconfigured case, and `digest --json`. The full table is in the
 recipe. `cargo test --workspace` runs the Rust tests.
 
@@ -90,8 +90,9 @@ were assigned by hand.
   recorded facts. #89 is not in this base, so there are no factual
   intervention counts; #100 is not in this base, so there is no
   revision-matched check coverage.
-- The shell script needs `jq` and is checked by hand; the Rust tests mirror
-  its derivations rather than run it.
+- The shell script needs `jq`. The Rust tests mirror its derivations,
+  including the readings, and run the script only when `jq` is on PATH
+  (skipping otherwise).
 
 ## Gaps noticed in agent-witness (candidates, not implemented)
 
@@ -100,7 +101,8 @@ Under the research gate these would each need an issue and review first:
 - No field for the task spec revision or the starting commit; the protocol
   keeps them in an external ledger. #100 may cover the commit.
 - A `Skill` row in `report` has an empty summary, so the skill name is only in
-  a `--full` export.
+  a `--full` export; the script counts every `Skill` call and cannot confirm
+  that the variant loaded `verify-spec` specifically.
 - `claim_vs_reality.test_commands` carry no `evidence_ref`; the script joins
   them to timeline rows by command text instead of by reference.
 - `doctor` reports the configuration now, not the configuration a session ran

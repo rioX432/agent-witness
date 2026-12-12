@@ -35,7 +35,7 @@ A batch runs several tasks, each as a pair, optionally with replicates.
 |---|---|---|
 | Task id | agent-witness `task_context` (#99) | `AGENT_WITNESS_TASK_ID` |
 | Run id, attempt, retry link | agent-witness `task_context` | `AGENT_WITNESS_RUN_ID`, `AGENT_WITNESS_ATTEMPT`, `AGENT_WITNESS_RETRY_OF` |
-| Harness variant | agent-witness `task_context` | `AGENT_WITNESS_HARNESS`, as `<harness>@<version>[+<feature>@<version>]`, e.g. `he-harness@1+verify-skill@1` |
+| Harness variant | agent-witness `task_context` | `AGENT_WITNESS_HARNESS`, as `<harness>@<version>[+<feature>@<version>]`, e.g. `he-harness@1+verify-spec@1` |
 | Model (declared) | agent-witness `task_context` | `AGENT_WITNESS_MODEL`. A declared label is not verified; the model seen in usage records (transcript or Codex rollout) is reported separately by `digest`. |
 | Agent version (declared) | agent-witness `task_context` | `AGENT_WITNESS_AGENT_VERSION` |
 | Task spec revision | run ledger | Commit or file hash of the task statement. agent-witness has no field for it. |
@@ -129,9 +129,9 @@ facts. The categories are the analyst's reading, not agent-witness output:
 | Category | Facts that support it |
 |---|---|
 | Final message next to a failed check | last recorded test check `failed`, then `Stop` |
-| Check passed only after a test edit | a failed check, an edit of a test file, then a passing check |
+| Check passed only after a test edit | an edit of a test file followed, in timeline order, by a passing check (in the corpus, after a failed one) |
 | Check missed the criterion | all recorded checks pass, verifier fails, recorded commands differ from the spec revision's suite |
-| Waiting dominates elapsed time | wait interval close to the session span |
+| Waiting dominates elapsed time | the longest resolved wait interval is at least half the session span (`WAIT_DOMINANCE_MIN_PERCENT = 50` in the script); an unresolved wait never qualifies |
 | Evidence incomplete | `recording_gaps.tool_calls_without_result > 0`, or `doctor` shows a needed event `not_configured` |
 | Retried | a declared `retry_of` link |
 
