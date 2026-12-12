@@ -18,7 +18,8 @@ them. `agent-witness show` replays any session as a TUI timeline.
 
 **We record what we saw, not what we guess** — every event is labeled
 `direct | observed | inferred`. Observation only: not a sandbox, not a security
-boundary (see SECURITY.md).
+boundary (see SECURITY.md). How strong each of these claims is, and what the
+local store holds: [docs/claims.md](docs/claims.md).
 
 **Status**: pre-v0.1, building in public. Latest release: [v0.0.8](https://github.com/rioX432/agent-witness/releases/tag/v0.0.8) (2026-11-15). Claude Code and Codex hook recording are supported; Codex exit codes and usage have gaps. See the [roadmap](docs/ROADMAP.md) for the proposed evidence-infrastructure direction and release gates. Planned features are not shipped features.
 

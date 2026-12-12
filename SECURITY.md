@@ -15,6 +15,8 @@ alter or delete these records; append-oriented JSONL is not tamper-proof.
 or independently verified side effects. New privacy profiles, retention and
 safe export are planned in #98; documented claims and coverage in #80/#97.
 No future protection is represented as available today.
+Each claim's evidence level and boundary, and a full data inventory, are in
+[docs/claims.md](docs/claims.md).
 
 ## Reporting a vulnerability
 

@@ -12,6 +12,8 @@ Re-run `agent-witness init` after upgrading so Claude Code registers the subagen
 ### Added
 - Subagent start and stop are recorded as additive event kinds, `subagent_start` and `subagent_stop`, for Claude Code and Codex. `init` now registers Claude Code's `SubagentStart` / `SubagentStop`. `agent_id` and `agent_type` are kept on any event whose hook supplied them, including tool calls made inside a Claude Code subagent; nothing is inferred when they are absent (Codex documents no `agent_id` on tool hooks). A worker's `last_assistant_message` is never used as the session's final message, and a worker finishing after the main `Stop` does not make the session look mid-turn or trigger a transcript read. Not yet confirmed against a live session: both fixtures are hand-written from the hooks documentation (#90)
 
+- `docs/claims.md`: each documented claim with its evidence level (structural, tested, heuristic or limit), its boundary, and a data inventory of what the store holds and until when. Linked from README and SECURITY.md; a test checks that every cited file and test exists (#80)
+
 ### Fixed
 - Codex `SubagentStart` / `SubagentStop`, which `init --codex` already registered, were recorded as `error` events (unmapped hook). They now map to the new event kinds (#90)
 
