@@ -3,6 +3,7 @@
   "contract": "task_context_v1",
   "scope_note": "Declared context is recorded as stated by a launcher, harness or `tasks bind` after validation; nobody verified it. Observed fields come from hook events. Inferred repository grouping is a presentation aid, not task identity. Sessions are never linked by time proximity, and a session without a declaration belongs to no task.",
   "sessions_total": 7,
+  "skipped_sessions": 0,
   "tasks": [
     {
       "task_id": "task-0001",
@@ -51,6 +52,7 @@
       "uncitable_session_ids": []
     }
   ],
+  "unreadable": [],
   "rejected": [
     {
       "session_ref": "aw:v1:lineage-rejected",

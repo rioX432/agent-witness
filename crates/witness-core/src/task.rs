@@ -58,7 +58,8 @@ pub mod env {
     pub const WORKER_OF: &str = "AGENT_WITNESS_WORKER_OF";
     /// Run id of a parent run whose relation is not specified.
     pub const PARENT_RUN: &str = "AGENT_WITNESS_PARENT_RUN";
-    /// Opaque repository identity (e.g. `owner/repo`), never a path or URL.
+    /// Opaque repository identity (e.g. `owner/repo`). Never an absolute or
+    /// home-relative path, a `scheme://` URL or embedded userinfo.
     pub const REPOSITORY: &str = "AGENT_WITNESS_REPOSITORY";
     /// Opaque issue reference (e.g. `owner/repo#99`).
     pub const ISSUE: &str = "AGENT_WITNESS_ISSUE";
@@ -173,7 +174,9 @@ pub enum RejectReason {
     InvalidStart,
     /// Contains a character outside the field's set.
     InvalidCharacters,
-    /// Looks like a URL or a relative path (`//` or `..`).
+    /// Looks like a URL (`//`, so also `scheme://`; embedded userinfo
+    /// `user:secret@host/...`; scp form `user@host:path`) or a relative path
+    /// (`..`).
     UrlOrTraversal,
     /// `attempt` is not an integer in `1..=MAX_ATTEMPT`.
     NotAPositiveInteger,
@@ -380,16 +383,34 @@ pub fn check_id(value: &str) -> Result<(), RejectReason> {
 }
 
 /// Label rule: `[A-Za-z0-9][A-Za-z0-9._:/#@+-]*`, at most [`MAX_LABEL_LEN`],
-/// with no `//` (URLs) and no `..` (relative paths). An absolute path or a
-/// home-relative path fails the first-character rule.
+/// with no `//` (so no `scheme://` URL), no `..` (relative traversal) and no
+/// `@` before the first `/` or before the first `:` (embedded userinfo such
+/// as `user:token@host/o/r`, or the scp form `git@host:o/r.git`). An absolute
+/// path or a home-relative path fails the first-character rule.
+///
+/// A relative-looking label such as `a/b/c` is accepted, because repository
+/// labels like `owner/repo` need `/`. This is a shape check, not a secret
+/// scanner: a secret that fits the rule is stored.
 pub fn check_label(value: &str) -> Result<(), RejectReason> {
     check_charset(value, MAX_LABEL_LEN, |c| {
         matches!(c, '.' | '_' | ':' | '-' | '/' | '#' | '@' | '+')
     })?;
-    if value.contains("//") || value.contains("..") {
+    if value.contains("//") || value.contains("..") || has_userinfo(value) {
         return Err(RejectReason::UrlOrTraversal);
     }
     Ok(())
+}
+
+/// An `@` before the first `/` or before the first `:`: the userinfo of a URL
+/// without its scheme, or an scp-style `user@host:path`. A version label such
+/// as `harness@0.3.0` has neither separator and passes.
+fn has_userinfo(value: &str) -> bool {
+    let Some(at) = value.find('@') else {
+        return false;
+    };
+    ['/', ':']
+        .iter()
+        .any(|sep| value.find(*sep).is_some_and(|first| at < first))
 }
 
 fn check_charset(
@@ -430,6 +451,9 @@ pub fn check_attempt(value: &str) -> Result<u32, RejectReason> {
 pub enum ContextStatus {
     /// No declaration was recorded.
     None,
+    /// The sidecar has lines, but none could be read (unparseable or of an
+    /// unsupported contract version). Membership is unknown, not absent.
+    Unreadable,
     /// Declarations exist, but none bound a task (all lacked a valid task id).
     Rejected,
     /// One consistent declared context.
@@ -469,11 +493,15 @@ pub struct SourcedLink {
 }
 
 /// Where a session belongs according to its active declarations, with the
-/// links declared together with that `(task, run)` pair.
+/// attempts and links declared together with that `(task, run)` pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Membership {
     pub task_id: String,
     pub run_id: Option<String>,
+    /// Attempts declared alongside this pair, sorted and de-duplicated. More
+    /// than one only when active declarations disagree (the session is then
+    /// `conflicting`).
+    pub attempts: Vec<u32>,
     pub links: Vec<SourcedLink>,
 }
 
@@ -498,17 +526,39 @@ pub struct ResolvedContext {
     pub memberships: Vec<Membership>,
 }
 
-/// Resolve a session's declarations (file order).
+/// Resolve a session's declarations (file order), for a sidecar whose every
+/// line was read. See [`resolve_with_unparsed`].
+pub fn resolve(declarations: &[TaskDeclaration]) -> ResolvedContext {
+    resolve_with_unparsed(declarations, 0)
+}
+
+/// Resolve a session's declarations (file order). `unparsed_lines` counts the
+/// sidecar lines that could not be read or are of an unsupported version: when
+/// nothing parsed but such lines exist, the status is `unreadable`, never
+/// `none`.
 ///
 /// Active declarations: every distinct `env` declaration plus the latest
-/// `bind` declaration (a later bind replaces an earlier one; the count is
-/// reported). Fields on which active declarations disagree are `conflicting`
-/// and keep every value with its sources. Nothing is merged across sessions.
-pub fn resolve(declarations: &[TaskDeclaration]) -> ResolvedContext {
-    let binds = declarations
+/// `bind` declaration (a later bind replaces an earlier one; the count of
+/// distinct replaced binds is reported). Fields on which active declarations
+/// disagree are `conflicting` and keep every value with its sources. Nothing
+/// is merged across sessions.
+pub fn resolve_with_unparsed(
+    declarations: &[TaskDeclaration],
+    unparsed_lines: usize,
+) -> ResolvedContext {
+    // Consecutive identical binds (e.g. a line duplicated by concurrent
+    // appends) count once.
+    let mut binds = 0usize;
+    let mut previous_bind: Option<&TaskDeclaration> = None;
+    for d in declarations
         .iter()
         .filter(|d| d.source == DeclarationSource::Bind)
-        .count();
+    {
+        if !previous_bind.is_some_and(|p| p.same_content(d)) {
+            binds += 1;
+        }
+        previous_bind = Some(d);
+    }
     let latest_bind = declarations
         .iter()
         .rev()
@@ -594,15 +644,25 @@ pub fn resolve(declarations: &[TaskDeclaration]) -> ResolvedContext {
     }
     let memberships: Vec<Membership> = by_pair
         .into_iter()
-        .map(|((task_id, run_id), contexts)| Membership {
-            task_id,
-            run_id,
-            links: sourced_links(&contexts),
+        .map(|((task_id, run_id), contexts)| {
+            let mut attempts: Vec<u32> = contexts.iter().filter_map(|(_, c)| c.attempt).collect();
+            attempts.sort_unstable();
+            attempts.dedup();
+            Membership {
+                task_id,
+                run_id,
+                attempts,
+                links: sourced_links(&contexts),
+            }
         })
         .collect();
 
     let status = if declarations.is_empty() {
-        ContextStatus::None
+        if unparsed_lines > 0 {
+            ContextStatus::Unreadable
+        } else {
+            ContextStatus::None
+        }
     } else if contexts.is_empty() {
         ContextStatus::Rejected
     } else if conflicts.is_empty() {
@@ -836,6 +896,78 @@ mod tests {
             vec![DeclarationSource::Env, DeclarationSource::Bind]
         );
         assert_eq!(resolved.fields["task_id"], "task-right");
+    }
+
+    #[test]
+    fn userinfo_and_scp_labels_are_rejected_but_relative_and_version_labels_pass() {
+        for bad in [
+            "git@github.com:o/r.git",
+            "user:ghp_tok@host.example/o/r",
+            "https://host.example/o/r",
+            "host.example://o",
+        ] {
+            assert_eq!(check_label(bad), Err(RejectReason::UrlOrTraversal), "{bad}");
+        }
+        // Documented limit: a relative-looking label is accepted because
+        // `owner/repo` needs `/`; this is a shape check, not a secret scanner.
+        for good in [
+            "home/rio/secret/project",
+            "owner/repo#99",
+            "owner/repo@v1",
+            "my-harness@0.3.0+build.1",
+            "claude-code@2.1.198",
+        ] {
+            assert_eq!(check_label(good), Ok(()), "{good}");
+        }
+    }
+
+    #[test]
+    fn attempts_stay_with_the_run_they_were_declared_for() {
+        let env = declare(
+            DeclarationSource::Env,
+            &[
+                (env::TASK_ID, "t"),
+                (env::RUN_ID, "r1"),
+                (env::ATTEMPT, "1"),
+            ],
+        );
+        let bind = declare(
+            DeclarationSource::Bind,
+            &[(env::TASK_ID, "t"), (env::RUN_ID, "r2")],
+        );
+        let resolved = resolve(&[env, bind]);
+        assert_eq!(resolved.status, ContextStatus::Conflicting);
+        let attempts: Vec<(Option<&str>, &[u32])> = resolved
+            .memberships
+            .iter()
+            .map(|m| (m.run_id.as_deref(), m.attempts.as_slice()))
+            .collect();
+        assert_eq!(
+            attempts,
+            vec![(Some("r1"), &[1][..]), (Some("r2"), &[][..])]
+        );
+    }
+
+    #[test]
+    fn a_sidecar_with_only_unparsed_lines_is_unreadable_not_none() {
+        assert_eq!(
+            resolve_with_unparsed(&[], 2).status,
+            ContextStatus::Unreadable
+        );
+        assert_eq!(resolve_with_unparsed(&[], 0).status, ContextStatus::None);
+        let parsed = declare(DeclarationSource::Env, &[(env::TASK_ID, "t")]);
+        assert_eq!(
+            resolve_with_unparsed(&[parsed], 1).status,
+            ContextStatus::Declared
+        );
+    }
+
+    #[test]
+    fn duplicated_bind_lines_do_not_count_as_superseded() {
+        let bind = declare(DeclarationSource::Bind, &[(env::TASK_ID, "t")]);
+        let resolved = resolve(&[bind.clone(), bind]);
+        assert_eq!(resolved.status, ContextStatus::Declared);
+        assert_eq!(resolved.superseded_bindings, 0);
     }
 
     #[test]

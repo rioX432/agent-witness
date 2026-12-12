@@ -469,6 +469,11 @@ impl SessionStore {
     /// declaration never creates a session) or when the declaration repeats
     /// one already recorded: any identical `env` declaration, or the latest
     /// `bind` declaration. Event and raw logs are never touched.
+    ///
+    /// The repeat check and the append are not atomic: two concurrent
+    /// appends (e.g. hooks of one session firing at once) can both write the
+    /// same declaration line. That is harmless, because
+    /// [`crate::task::resolve`] de-duplicates identical declarations.
     pub fn append_task_declaration(
         &self,
         session_id: &str,

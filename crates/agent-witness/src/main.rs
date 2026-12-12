@@ -144,7 +144,7 @@ struct BindArgs {
     /// Run id of a parent run (relation unspecified).
     #[arg(long)]
     parent_run: Option<String>,
-    /// Opaque repository identity such as owner/repo (no path or URL).
+    /// Opaque repository identity such as owner/repo (no absolute path, URL or userinfo).
     #[arg(long)]
     repository: Option<String>,
     /// Opaque issue reference such as owner/repo#99.
@@ -718,6 +718,13 @@ fn run_tasks(args: &TasksArgs) -> Result<()> {
             // labelled inferred; it is never used as task identity.
             let entries = tasks::collect_entries(&store, &repo::resolve)?;
             let Some(view) = tasks::build_task_view(&entries, task_id) else {
+                if entries.skipped_sessions > 0 {
+                    anyhow::bail!(
+                        "no readable session declares task {task_id:?}; {} session(s) could \
+                         not be read",
+                        entries.skipped_sessions
+                    );
+                }
                 anyhow::bail!("no recorded session declares task {task_id:?}");
             };
             if args.json {

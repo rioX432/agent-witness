@@ -120,7 +120,7 @@ fn check_golden(name: &str, actual: &str) {
     );
 }
 
-fn entries(store: &SessionStore) -> Vec<tasks::SessionEntry> {
+fn entries(store: &SessionStore) -> tasks::Collected {
     // The pure resolver keeps the golden independent of this machine's files.
     tasks::collect_entries(store, &agent_witness::repo::resolve_without_fs).unwrap()
 }
@@ -196,6 +196,7 @@ fn unrelated_concurrent_session_in_the_same_repository_stays_unrelated() {
     let store = replay(tmp.path());
     let entries = entries(&store);
     let unrelated = entries
+        .entries
         .iter()
         .find(|e| e.session_id == "lineage-unrelated")
         .unwrap();
@@ -261,9 +262,9 @@ fn records_written_before_task_context_stay_readable_as_none() {
     .unwrap();
     let store = SessionStore::new(tmp.path());
     let entries = entries(&store);
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].context_status, ContextStatus::None);
-    assert_eq!(entries[0].observed.event_count, 1);
+    assert_eq!(entries.entries.len(), 1);
+    assert_eq!(entries.entries[0].context_status, ContextStatus::None);
+    assert_eq!(entries.entries[0].observed.event_count, 1);
     let index = tasks::build_index(&entries);
     assert!(index.tasks.is_empty());
     assert_eq!(index.undeclared[0].session_refs, ["aw:v1:legacy-session"]);
@@ -421,4 +422,43 @@ fn cli_emit_environment_bind_and_task_view_end_to_end() {
         .output()
         .unwrap();
     assert!(!unknown.status.success());
+}
+
+/// The sidecar is best effort: when it cannot be written, `emit` still
+/// succeeds and the hook record is stored.
+#[test]
+fn a_failed_sidecar_write_never_fails_emit_or_loses_the_hook_record() {
+    let home = tempfile::TempDir::new().unwrap();
+    let payload = |event: &str| {
+        format!(
+            r#"{{"session_id":"cli-sidecar","cwd":"/home/user/project","hook_event_name":"{event}"}}"#
+        )
+    };
+    emit(home.path(), &payload("SessionStart"), &[]);
+    let sessions = home.path().join(".agent-witness/sessions");
+    let session_dir = sessions.join("cli-sidecar");
+    assert!(session_dir.is_dir(), "{}", session_dir.display());
+    // A directory where the sidecar file should be makes the write fail.
+    std::fs::create_dir(session_dir.join(agent_witness_core::task::TASK_CONTEXT_FILE)).unwrap();
+
+    let mut command = cli(home.path());
+    command
+        .args(["emit", "--agent", "claude-code", "--no-transcript"])
+        .env("AGENT_WITNESS_TASK_ID", "task-sidecar")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload("Stop").as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("task context not recorded"), "{stderr}");
+
+    let read = SessionStore::new(&sessions).read("cli-sidecar").unwrap();
+    assert_eq!(read.events.len(), 2, "both hook records are stored");
 }

@@ -3,6 +3,7 @@
   "contract": "task_context_v1",
   "scope_note": "Declared context is recorded as stated by a launcher, harness or `tasks bind` after validation; nobody verified it. Observed fields come from hook events. Inferred repository grouping is a presentation aid, not task identity. Sessions are never linked by time proximity, and a session without a declaration belongs to no task.",
   "task_id": "task-0002",
+  "skipped_sessions": 0,
   "runs": [
     {
       "run_id": "run-c1",

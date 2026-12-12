@@ -413,8 +413,11 @@ Other variables: `AGENT_WITNESS_HANDOFF_FROM`, `AGENT_WITNESS_WORKER_OF`,
 `AGENT_WITNESS_PR`, `AGENT_WITNESS_HARNESS`, `AGENT_WITNESS_AGENT_VERSION`,
 `AGENT_WITNESS_MODEL`, `AGENT_WITNESS_HOST_ALIAS`. Ids allow `[A-Za-z0-9._:-]`
 (128 bytes); references and version labels also allow `/ # @ +` (256 bytes).
-Paths, URLs and `..` are rejected, so use `owner/repo#99`, not a URL. Don't put
-secrets in them: they are labels and are kept in minimized exports. Unset the
+Absolute and home paths, `..`, `//` URLs and embedded userinfo (`user@host:`,
+`user:token@host/`) are rejected, so use `owner/repo#99`, not a URL. This is a
+shape check, not a secret scanner: a relative label such as `a/b/c` is
+accepted. Don't put secrets in them: they are labels and are kept in minimized
+exports. Unset the
 variables when the task is done, or every later session is bound to it.
 
 The view keeps three kinds of fact apart: **declared** (what the variables or

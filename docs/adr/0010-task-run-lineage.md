@@ -51,18 +51,25 @@ A declaration is one JSON line in the session's sidecar
 | `context.run_id` | Opaque run id | Optional. |
 | `context.attempt` | Attempt number | Integer `1..=10000`. |
 | `context.links` | Typed links to other runs | `retry_of`, `handoff_from`, `worker_of`, `child_of` (parent, relation unspecified). |
-| `context.repository`, `issue`, `pr` | Opaque references the user declares | Labels, not paths or URLs. |
+| `context.repository`, `issue`, `pr` | Opaque references the user declares | Labels (see the validation rules below). |
 | `context.harness`, `agent_version`, `model` | Declared version labels | Labels. Not compared with what hooks observe. |
 | `context.host_alias` | Short alias the user chooses | Identifier. Never a hostname lookup. |
 | `rejected` | Input fields not recorded | Field name and reason only, never the value. |
 
-Validation, so a public identifier never carries a path or a URL:
+Validation (a shape check, not a secret scanner):
 
 - Identifiers (`task_id`, `run_id`, link targets, `host_alias`):
-  `[A-Za-z0-9][A-Za-z0-9._:-]*`, at most 128 bytes, no `..`.
+  `[A-Za-z0-9][A-Za-z0-9._:-]*`, at most 128 bytes, no `..`. No `/`, so an
+  identifier never carries a path.
 - Labels (`repository`, `issue`, `pr`, `harness`, `agent_version`, `model`):
-  additionally `/ # @ +`, at most 256 bytes, no `//` and no `..`. A leading
-  `/`, `~` or `.` fails the first-character rule.
+  additionally `/ # @ +`, at most 256 bytes, no `//` (so no `scheme://` URL),
+  no `..`, and no `@` before the first `/` or before the first `:` (embedded
+  userinfo such as `user:secret@host/o/r`, or the scp form `git@host:o/r`).
+  A leading `/`, `~` or `.` fails the first-character rule, so a label is
+  never an absolute or home-relative path.
+- A relative-looking label such as `a/b/c` is accepted, because repository
+  labels such as `owner/repo` need `/`. Version labels such as
+  `harness@0.3.0` pass because they have no `/` or `:` after the `@`.
 - Secrets cannot be detected. The contract states that ids are opaque labels
   the user chooses and must not be secrets.
 
@@ -121,6 +128,7 @@ replaced is reported as `superseded_bindings`. Then:
 | Status | Meaning |
 |---|---|
 | `none` | No declaration. The session belongs to no task. |
+| `unreadable` | The sidecar has lines, but none could be read (unparseable or of an unsupported version). Membership is unknown, so the session is listed apart, never with the undeclared sessions. |
 | `rejected` | Declarations exist, but none had a valid task id. |
 | `declared` | Active declarations agree on every field they share. |
 | `conflicting` | They disagree on at least one field. Every value is kept with its sources; the field is left out of the agreed `fields`. |
@@ -129,8 +137,10 @@ A conflicting session is listed under every task and run an active declaration
 names, marked `conflicting`. A session's links are the union of the active
 declarations' links, each with its sources; a run shows only the links declared
 together with that task and run, so a conflicting session's links for one run
-are never attributed to the other. Unreadable and unsupported sidecar lines are
-counted, never hidden. Nothing is merged across sessions and nothing is
+are never attributed to the other; the same holds for declared attempts.
+Unreadable and unsupported sidecar lines are counted, never hidden. A session
+whose records or sidecar cannot be read at all is skipped and counted
+(`skipped_sessions`), so one bad directory never fails the whole view. Nothing is merged across sessions and nothing is
 inferred from timing.
 
 ### 4. Read-only view
@@ -138,7 +148,8 @@ inferred from timing.
 - `agent-witness tasks [--json]` (`agent-witness.tasks.v1`): one row per
   declared task (runs, sessions, observed agents, conflicting sessions, time
   span), the sessions with context `none` grouped by inferred repository
-  (`identity: false`), the `rejected` sessions, and sidecar line counts.
+  (`identity: false`), the `unreadable` and `rejected` sessions, sidecar line
+  counts and `skipped_sessions`.
 - `agent-witness tasks show <task-id> [--json]` (`agent-witness.task.v1`):
   runs sorted by run id, each with declared attempts, `parent`
   (`declared` from a `worker_of` / `child_of` link, else `unknown`), links with
@@ -185,6 +196,13 @@ writes nothing. There is no scheduler, task ownership or execution control.
 - A forgotten exported variable binds every later session to that task. The
   binding is visible in `tasks` and can be corrected by `tasks bind` (the
   `env` declaration stays and the session then shows `conflicting`).
+- Exported `AGENT_WITNESS_*` variables are inherited by nested agents: a
+  `codex exec` launched from a Claude Code Bash call would declare the same
+  task and run as its parent, not a `worker_of` link, unless the launcher
+  overrides the variables for the child.
+- The sidecar's repeat check and append are not atomic, so concurrent hooks
+  can write one declaration twice; resolution de-duplicates identical
+  declarations.
 - Synthetic fixture only (`tests/fixtures/task-lineage/`); environment
   propagation into hooks needs live validation (#97).
 - New CLI surface (`tasks`, `tasks show`, `tasks bind`) and a new sidecar need
