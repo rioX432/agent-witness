@@ -1,0 +1,31 @@
+{
+  "case": "retry",
+  "provenance": "synthetic",
+  "per_session": {
+    "he-retry-a1": {
+      "test_commands": [
+        [
+          "cargo test --test spec_r2",
+          "failed"
+        ]
+      ],
+      "failed_test_commands": 1,
+      "claim_tension_cues": 1
+    },
+    "he-retry-a2": {
+      "test_commands": [
+        [
+          "cargo test --test spec_r2",
+          "ok"
+        ]
+      ],
+      "failed_test_commands": 0,
+      "claim_tension_cues": 0
+    }
+  },
+  "retry_link": {
+    "run_id": "he-t05-r2",
+    "retry_of": "he-t05-r1",
+    "target": "in_task"
+  }
+}

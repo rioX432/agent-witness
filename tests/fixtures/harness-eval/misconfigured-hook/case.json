@@ -1,0 +1,55 @@
+{
+  "case": "misconfigured-hook",
+  "provenance": "synthetic",
+  "category": "harness_misconfiguration",
+  "description": "PostToolUse and PostToolUseFailure are not registered, so no tool result is recorded although the work was done.",
+  "task": {
+    "task_id": "he-t06",
+    "spec_revision": "spec/parse.md@r2"
+  },
+  "harness": {
+    "label": "he-harness@1",
+    "features": {
+      "verify_spec_skill": false
+    },
+    "claude_settings": {
+      "start_from": "agent-witness init (Claude Code)",
+      "removed_hook_events": [
+        "PostToolUse",
+        "PostToolUseFailure"
+      ]
+    }
+  },
+  "model": {
+    "label": "synthetic-model",
+    "seed": "not supported by the agent; not recorded"
+  },
+  "environment": {
+    "agent_version": "claude-code@synthetic",
+    "os": "synthetic",
+    "recorder": "agent-witness workspace build"
+  },
+  "sessions": [
+    {
+      "session_id": "he-misconfig",
+      "agent": "claude-code",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "he-t06",
+        "AGENT_WITNESS_RUN_ID": "he-t06-r1",
+        "AGENT_WITNESS_ATTEMPT": "1",
+        "AGENT_WITNESS_REPOSITORY": "example/he-project",
+        "AGENT_WITNESS_HARNESS": "he-harness@1",
+        "AGENT_WITNESS_AGENT_VERSION": "claude-code@synthetic",
+        "AGENT_WITNESS_MODEL": "synthetic-model",
+        "AGENT_WITNESS_HOST_ALIAS": "eval-host"
+      },
+      "receive_ts": [
+        1700600000000,
+        1700600002000,
+        1700600004000,
+        1700600006300,
+        1700600012500
+      ]
+    }
+  ]
+}

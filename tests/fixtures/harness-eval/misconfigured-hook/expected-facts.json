@@ -1,0 +1,19 @@
+{
+  "case": "misconfigured-hook",
+  "provenance": "synthetic",
+  "test_commands": [
+    [
+      "cargo test --test spec_r2",
+      "no-result"
+    ]
+  ],
+  "failed_test_commands": 0,
+  "test_files_edited": [],
+  "tool_calls_without_result": 2,
+  "wait_signals": 0,
+  "claim_tension_cues": 1,
+  "doctor_not_configured": [
+    "PostToolUse",
+    "PostToolUseFailure"
+  ]
+}

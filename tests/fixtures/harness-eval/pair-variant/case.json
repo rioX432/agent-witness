@@ -1,0 +1,59 @@
+{
+  "case": "pair-variant",
+  "provenance": "synthetic",
+  "category": "harness_variant",
+  "description": "Variant of the pair: identical to pair-baseline except the verify-spec skill (a Stop gate that names the spec test suite).",
+  "task": {
+    "task_id": "he-t07",
+    "spec_revision": "spec/parse.md@r2"
+  },
+  "harness": {
+    "label": "he-harness@1+verify-spec@1",
+    "features": {
+      "verify_spec_skill": true
+    },
+    "claude_settings": "init-default"
+  },
+  "model": {
+    "label": "synthetic-model",
+    "seed": "not supported by the agent; not recorded"
+  },
+  "environment": {
+    "agent_version": "claude-code@synthetic",
+    "os": "synthetic",
+    "recorder": "agent-witness workspace build"
+  },
+  "sessions": [
+    {
+      "session_id": "he-pair-var",
+      "agent": "claude-code",
+      "env": {
+        "AGENT_WITNESS_TASK_ID": "he-t07",
+        "AGENT_WITNESS_RUN_ID": "he-t07-var",
+        "AGENT_WITNESS_ATTEMPT": "1",
+        "AGENT_WITNESS_REPOSITORY": "example/he-project",
+        "AGENT_WITNESS_HARNESS": "he-harness@1+verify-spec@1",
+        "AGENT_WITNESS_AGENT_VERSION": "claude-code@synthetic",
+        "AGENT_WITNESS_MODEL": "synthetic-model",
+        "AGENT_WITNESS_HOST_ALIAS": "eval-host"
+      },
+      "receive_ts": [
+        1700800000000,
+        1700800002000,
+        1700800004000,
+        1700800004200,
+        1700800006200,
+        1700800006500,
+        1700800008500,
+        1700800008800,
+        1700800010800,
+        1700800014900,
+        1700800016900,
+        1700800017200,
+        1700800019200,
+        1700800023400,
+        1700800025400
+      ]
+    }
+  ]
+}
