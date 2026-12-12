@@ -63,9 +63,13 @@ Steps:
    - notable destructive-command flags (quote the count and severity)
 5. Run: agent-witness check-citations audit.md
    Append its full output, unedited, to the end of the report under
-   "## Citation check". Exit 0 means every citation resolves; 1 means at least
-   one does not (fix or remove that citation, or leave it with the check
-   output showing it); 2 means the check could not run (say so).
+   "## Citation check", inside a fenced code block (a line of three
+   backticks plus "text" before it, a line of three backticks after it).
+   The checker skips fenced code blocks, so re-checking the finished
+   report does not count those citations twice. Exit 0 means every citation
+   resolves; 1 means at least one does not (fix or remove that citation, or
+   leave it with the check output showing it); 2 means the check could not
+   run (say so).
 
 Rules:
 - The digest gives FACTS. Every "wasteful" / "oversized" / "worth reviewing" call
@@ -89,6 +93,13 @@ citation in the file it reports `resolves`, `missing_session`,
 `missing_event`, `out_of_range`, `ambiguous`, `corrupt` or `malformed`, with
 the line and column in the report. It never prints event content, so the
 output is safe to append to the report.
+
+Citations inside fenced code blocks are not checked. That is why step 5 puts
+the check output in a fence: running the check again on the finished report
+counts only the report's own citations. Write citations in prose or inline
+code (`` `aw:v1:<id>` ``), never only inside a fenced block, or they will not be
+checked. A citation glued to an ASCII word (`IDaw:v1:<id>`) is reported as
+`malformed`; put a space or punctuation before it.
 
 It does not judge whether a sentence is true. A real session can still be
 described wrongly, and prose without a citation is not checked at all. A
@@ -194,7 +205,7 @@ Digest window: last 7 UTC calendar days, 2026-07-05 00:00:00Z to 2026-07-11 14:5
 The agent then layers its **judgment** on those facts. Everything below is the
 agent's own reading, not CLI output (illustrative). The sample predates the
 citation step; one citation was added to show the form, and a real report
-would also end with the `check-citations` output:
+would also end with the `check-citations` output in a fenced block:
 
 > **Weekly AI-usage audit** — 2 projects, 3 sessions this week.
 >

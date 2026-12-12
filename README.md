@@ -347,6 +347,11 @@ session's recorded span. Each citation gets one status: `resolves`,
 means at least one does not, and `2` means the check could not run. The check is
 read-only and never prints event content.
 
+Citations inside fenced code blocks (```` ``` ```` or `~~~`) are not checked, so
+check output pasted into the report inside a fence is not counted again; inline
+code such as `` `aw:v1:<id>` `` is checked. A citation glued to an ASCII word
+(`IDaw:v1:<id>`) is reported as `malformed` rather than skipped.
+
 It checks existence only. A resolving citation does not make the sentence citing
 it true, and prose without a citation is not checked. See
 [ADR-0008](docs/adr/0008-citation-references.md).

@@ -263,10 +263,78 @@ fn uncited_prose_is_ignored() {
     let home = fixture_home();
     let (code, json) = check_json(
         home.path(),
-        "Session 9f8c, 14:02-14:20, three failed test runs. jaw:v1:x, aw: note, aw:vx.\n",
+        "Session 9f8c, 14:02-14:20, three failed test runs. jaw, aw: note, aw:vx.\n",
     );
     assert_eq!(code, 0);
     assert_eq!(json["summary"]["total"], 0);
+}
+
+#[test]
+fn citations_in_japanese_prose_and_markdown_emphasis_are_checked() {
+    let home = fixture_home();
+    let (code, json) = check_json(
+        home.path(),
+        &format!(
+            "_aw:v1:{SESSION}_ and **aw:v1:{SESSION}#raw-1**.\n\
+             セッションaw:v1:fake-id を参照。__aw:v1:fake-2__\n"
+        ),
+    );
+    assert_eq!(code, 1, "{json:#}");
+    assert_eq!(
+        statuses(&json),
+        [
+            (format!("aw:v1:{SESSION}"), "resolves".to_string()),
+            (format!("aw:v1:{SESSION}#raw-1"), "resolves".to_string()),
+            ("aw:v1:fake-id".to_string(), "missing_session".to_string()),
+            ("aw:v1:fake-2".to_string(), "missing_session".to_string()),
+        ]
+    );
+    assert_eq!(json["citations"][2]["column"], 6);
+}
+
+#[test]
+fn a_citation_glued_to_a_word_is_malformed_not_dropped() {
+    let home = fixture_home();
+    let (code, json) = check_json(home.path(), &format!("IDaw:v1:{SESSION} was used"));
+    assert_eq!(code, 1, "{json:#}");
+    assert_eq!(json["citations"][0]["status"], "malformed");
+    assert_eq!(json["citations"][0]["reason"], "no_word_boundary");
+    assert_eq!(json["citations"][0]["column"], 3);
+}
+
+#[test]
+fn a_cut_off_range_is_malformed_not_a_single_event() {
+    let home = fixture_home();
+    let (code, json) = check_json(
+        home.path(),
+        &format!("See aw:v1:{SESSION}#raw-1.. and aw:v1:{SESSION}#raw-1.\n"),
+    );
+    assert_eq!(code, 1, "{json:#}");
+    assert_eq!(
+        statuses(&json),
+        [
+            (format!("aw:v1:{SESSION}#raw-1.."), "malformed".to_string()),
+            (format!("aw:v1:{SESSION}#raw-1"), "resolves".to_string()),
+        ]
+    );
+    assert_eq!(json["citations"][0]["reason"], "invalid_ref");
+}
+
+#[test]
+fn check_output_appended_in_a_fence_is_not_counted_again() {
+    let home = fixture_home();
+    let body = format!("# Audit\n\nReal aw:v1:{SESSION}#raw-2, fake aw:v1:nope.\n");
+    let md = write_md(home.path(), "audit.md", &body);
+    let first = run(home.path(), &["check-citations", &md]);
+    assert_eq!(first.status.code(), Some(1));
+    let output = String::from_utf8(first.stdout).unwrap();
+    assert!(output.contains("aw:v1:nope"), "{output}");
+    // The recipe's step 5: append the output, unedited, inside a fence.
+    let finished = format!("{body}\n## Citation check\n\n```text\n{output}```\n");
+    let (code, json) = check_json(home.path(), &finished);
+    assert_eq!(code, 1);
+    assert_eq!(json["summary"]["total"], 2, "{json:#}");
+    assert_eq!(json["summary"]["resolves"], 1);
 }
 
 #[test]

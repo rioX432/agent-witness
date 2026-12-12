@@ -58,6 +58,17 @@ const TIME_SEPARATOR: char = '/';
 /// [`CITATION_SCHEME`] plus the version's leading `v`, as characters for the
 /// scanner (pinned equal by a test).
 const CITATION_TRIGGER: [char; 4] = ['a', 'w', ':', 'v'];
+/// Sentence punctuation a token may end in that is not part of it.
+const SENTENCE_END: [char; 2] = ['.', ':'];
+/// Markdown emphasis character that is also in the citation character set.
+const EMPHASIS_UNDERSCORE: char = '_';
+/// Fenced code block characters (CommonMark).
+const FENCE_BACKTICK: char = '`';
+const FENCE_TILDE: char = '~';
+/// Shortest fence run.
+const FENCE_MIN_LEN: usize = 3;
+/// Deepest indentation, in spaces, a fence line may have.
+const FENCE_MAX_INDENT: usize = 3;
 /// Milliseconds per second: recorded bounds are widened to whole seconds.
 const MS_PER_SEC: i64 = 1_000;
 /// Field of a normalized event naming its raw reference.
@@ -144,6 +155,7 @@ struct Parsed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Malformed {
     UnsupportedVersion,
+    NoWordBoundary,
     InvalidSessionId,
     InvalidRef,
     InvalidTimestamp,
@@ -154,6 +166,7 @@ impl Malformed {
     fn reason(self) -> &'static str {
         match self {
             Self::UnsupportedVersion => "unsupported_version",
+            Self::NoWordBoundary => "no_word_boundary",
             Self::InvalidSessionId => "invalid_session_id",
             Self::InvalidRef => "invalid_ref",
             Self::InvalidTimestamp => "invalid_timestamp",
@@ -171,6 +184,9 @@ pub struct Found {
     pub line: usize,
     /// 1-based column, counted in characters.
     pub column: usize,
+    /// `false` when an ASCII letter or digit is glued to the front
+    /// (`jaw:v1:x`); such a token is reported as malformed.
+    pub at_word_boundary: bool,
 }
 
 /// The result for one citation. Holds ids, positions and codes only.
@@ -301,46 +317,157 @@ fn is_citation_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '#' | '@' | '/' | '+')
 }
 
-/// Find every citation-shaped token: `aw:v<digit>` not preceded by a word
-/// character, extended over the citation character set, with trailing sentence
-/// punctuation (`.` / `:`) trimmed. Prose without such a token is ignored.
+/// Find every citation-shaped token outside fenced code blocks.
+///
+/// A token starts at `aw:v<digit>` and extends over the citation character
+/// set. Then, in order:
+///
+/// - one trailing sentence `.` or `:` is trimmed, unless the token ends in
+///   `..` (a cut-off range such as `#raw-1..` stays whole and parses as
+///   malformed instead of quietly resolving as a single event);
+/// - when the token is wrapped in markdown emphasis underscores (`_..._`,
+///   `__...__`), as many trailing `_` as precede it are trimmed, then one more
+///   sentence `.` or `:` as above (`_aw:v1:x._`).
+///
+/// Only an ASCII letter or digit right before `aw:` counts as a word
+/// character. Such a glued token (`jaw:v1:x`) is still returned, marked
+/// [`Found::at_word_boundary`] `false`, and reported as malformed rather than
+/// silently dropped. Japanese prose (`証跡aw:v1:x`) and emphasis (`_aw:v1:x_`)
+/// are citations like any other.
+///
+/// Fenced code blocks (see [`Fence`]) are skipped, so a check output pasted
+/// into the report inside a fence is not counted again. Inline code spans are
+/// scanned: `` `aw:v1:x` `` is the usual way to write a citation.
 pub fn scan(markdown: &str) -> Vec<Found> {
     let mut found = Vec::new();
+    let mut fence: Option<Fence> = None;
     for (line_idx, line) in markdown.lines().enumerate() {
-        let chars: Vec<char> = line.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            if starts_citation(&chars, i) {
-                let end = (i..chars.len())
-                    .find(|&j| !is_citation_char(chars[j]))
-                    .unwrap_or(chars.len());
-                let mut token: String = chars[i..end].iter().collect();
-                while token.ends_with(['.', ':']) {
-                    token.pop();
+        match &fence {
+            Some(open) => {
+                if open.is_closed_by(line) {
+                    fence = None;
                 }
-                found.push(Found {
-                    text: token,
-                    line: line_idx + 1,
-                    column: i + 1,
-                });
-                i = end;
-            } else {
-                i += 1;
             }
+            None => match Fence::open(line) {
+                Some(open) => fence = Some(open),
+                None => scan_line(line, line_idx + 1, &mut found),
+            },
         }
     }
     found
 }
 
-/// Whether a citation starts at `chars[i]`: the scheme, a `v`, and a digit
-/// (so `aw: note` or `aw:vx` in prose never trigger a malformed report).
+/// Scan one line outside a fenced code block.
+fn scan_line(line: &str, line_no: usize, found: &mut Vec<Found>) {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !starts_citation(&chars, i) {
+            i += 1;
+            continue;
+        }
+        let end = (i..chars.len())
+            .find(|&j| !is_citation_char(chars[j]))
+            .unwrap_or(chars.len());
+        let raw: String = chars[i..end].iter().collect();
+        let emphasis = chars[..i]
+            .iter()
+            .rev()
+            .take_while(|&&c| c == EMPHASIS_UNDERSCORE)
+            .count();
+        found.push(Found {
+            text: trim_token(&raw, emphasis).to_string(),
+            line: line_no,
+            column: i + 1,
+            at_word_boundary: i == 0 || !chars[i - 1].is_ascii_alphanumeric(),
+        });
+        i = end;
+    }
+}
+
+/// Trim sentence punctuation and closing emphasis underscores (see [`scan`]).
+fn trim_token(raw: &str, emphasis: usize) -> &str {
+    let token = trim_sentence_end(raw);
+    let underscores = token.len() - token.trim_end_matches(EMPHASIS_UNDERSCORE).len();
+    let strip = underscores.min(emphasis);
+    if strip == 0 {
+        return token;
+    }
+    trim_sentence_end(&token[..token.len() - strip])
+}
+
+/// Drop one trailing `.` or `:`, unless the token ends in `..`.
+fn trim_sentence_end(token: &str) -> &str {
+    if token.ends_with(RANGE_SEPARATOR) {
+        return token;
+    }
+    token.strip_suffix(SENTENCE_END).unwrap_or(token)
+}
+
+/// Whether a citation trigger starts at `chars[i]`: the scheme, a `v`, and a
+/// digit (so `aw: note` or `aw:vx` in prose never trigger a malformed report).
+/// What precedes it is judged separately ([`Found::at_word_boundary`]).
 fn starts_citation(chars: &[char], i: usize) -> bool {
-    let preceded_by_word = i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
-    !preceded_by_word
-        && chars[i..].starts_with(&CITATION_TRIGGER)
+    chars[i..].starts_with(&CITATION_TRIGGER)
         && chars
             .get(i + CITATION_TRIGGER.len())
             .is_some_and(char::is_ascii_digit)
+}
+
+/// An open CommonMark fenced code block: a line indented at most three spaces
+/// starting with three or more backticks or tildes. It closes at a line made
+/// of at least as many of the same character (again indented at most three
+/// spaces), followed only by whitespace, or at the end of the document.
+///
+/// Fences nested in block quotes or indented further (list items) are not
+/// recognized, so citations there are still checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fence {
+    marker: char,
+    len: usize,
+}
+
+impl Fence {
+    /// The fence `line` opens, if any.
+    fn open(line: &str) -> Option<Self> {
+        let (marker, len, info) = fence_run(line)?;
+        // A backtick fence's info string may not contain a backtick
+        // (otherwise the line is inline code, not a fence).
+        if marker == FENCE_BACKTICK && info.contains(FENCE_BACKTICK) {
+            return None;
+        }
+        Some(Self { marker, len })
+    }
+
+    fn is_closed_by(&self, line: &str) -> bool {
+        fence_run(line).is_some_and(|(marker, len, rest)| {
+            marker == self.marker && len >= self.len && rest.trim().is_empty()
+        })
+    }
+}
+
+/// A run of at least [`FENCE_MIN_LEN`] fence characters after at most
+/// [`FENCE_MAX_INDENT`] spaces: the character, the run length, and the rest.
+fn fence_run(line: &str) -> Option<(char, usize, &str)> {
+    let body = line.trim_start_matches(' ');
+    if line.len() - body.len() > FENCE_MAX_INDENT {
+        return None;
+    }
+    let marker = body
+        .chars()
+        .next()
+        .filter(|c| matches!(*c, FENCE_BACKTICK | FENCE_TILDE))?;
+    let rest = body.trim_start_matches(marker);
+    let len = body.len() - rest.len();
+    (len >= FENCE_MIN_LEN).then_some((marker, len, rest))
+}
+
+/// Parse a scanned token, rejecting one glued to a preceding word.
+fn parse_found(found: &Found) -> Result<Parsed, Malformed> {
+    if !found.at_word_boundary {
+        return Err(Malformed::NoWordBoundary);
+    }
+    parse(&found.text)
 }
 
 /// Parse one token. Pure: no store access, no clock.
@@ -580,7 +707,7 @@ impl<'a> Resolver<'a> {
             reason: None,
             unreadable_lines: None,
         };
-        let parsed = match parse(&found.text) {
+        let parsed = match parse_found(&found) {
             Ok(parsed) => parsed,
             Err(malformed) => {
                 result.reason = Some(malformed.reason());
@@ -655,14 +782,99 @@ fn resolve_target(log: &SessionLog, target: &Target) -> Outcome {
 mod tests {
     use super::*;
 
+    fn texts(md: &str) -> Vec<String> {
+        scan(md).into_iter().map(|f| f.text).collect()
+    }
+
     #[test]
     fn scan_finds_citations_with_positions_and_ignores_uncited_prose() {
-        let md = "Plain prose, a jaw:v1:x word, aw: notes and aw:vx.\n\
+        let md = "Plain prose, aw: notes and aw:vx.\n\
                   See `aw:v1:sess-1#raw-2`. Then (aw:v1:sess-1).\n";
         let found = scan(md);
         let texts: Vec<_> = found.iter().map(|f| f.text.as_str()).collect();
         assert_eq!(texts, ["aw:v1:sess-1#raw-2", "aw:v1:sess-1"]);
         assert_eq!((found[0].line, found[0].column), (2, 6));
+        assert!(found.iter().all(|f| f.at_word_boundary));
+    }
+
+    #[test]
+    fn scan_finds_citations_after_non_ascii_letters() {
+        let found = scan("セッションaw:v1:fake-id を参照");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].text, "aw:v1:fake-id");
+        assert_eq!(found[0].column, 6);
+        assert!(found[0].at_word_boundary);
+        assert_eq!(texts("証跡はaw:v1:s#raw-1。"), ["aw:v1:s#raw-1"]);
+    }
+
+    #[test]
+    fn scan_reports_tokens_glued_to_an_ascii_word_instead_of_dropping_them() {
+        let found = scan("a jaw:v1:x word and 9aw:v1:y");
+        let got: Vec<_> = found
+            .iter()
+            .map(|f| (f.text.as_str(), f.at_word_boundary))
+            .collect();
+        assert_eq!(got, [("aw:v1:x", false), ("aw:v1:y", false)]);
+        assert_eq!(parse_found(&found[0]), Err(Malformed::NoWordBoundary));
+    }
+
+    #[test]
+    fn scan_strips_markdown_emphasis_around_a_citation() {
+        let md = "_aw:v1:x_ __aw:v1:x__ *aw:v1:x* **aw:v1:x** _aw:v1:x_. \
+                  _aw:v1:x._ **_aw:v1:x_** snake_aw:v1:x";
+        assert_eq!(texts(md), vec!["aw:v1:x"; 8]);
+        assert!(scan(md).iter().all(|f| f.at_word_boundary));
+        // Without a leading underscore a trailing one belongs to the id.
+        assert_eq!(texts("aw:v1:x_ and _aw:v1:x__"), ["aw:v1:x_", "aw:v1:x_"]);
+    }
+
+    #[test]
+    fn scan_trims_one_sentence_end_and_keeps_cut_off_ranges() {
+        let md = "aw:v1:s. aw:v1:s: aw:v1:s#raw-1. aw:v1:s#raw-1..raw-2. \
+                  aw:v1:s#raw-1.. aw:v1:s#raw-1... aw:v1:s.. aw:v1:s:.";
+        assert_eq!(
+            texts(md),
+            [
+                "aw:v1:s",
+                "aw:v1:s",
+                "aw:v1:s#raw-1",
+                "aw:v1:s#raw-1..raw-2",
+                "aw:v1:s#raw-1..",
+                "aw:v1:s#raw-1...",
+                "aw:v1:s..",
+                "aw:v1:s:",
+            ]
+        );
+        assert_eq!(parse("aw:v1:s#raw-1.."), Err(Malformed::InvalidRef));
+        assert_eq!(parse("aw:v1:s#raw-1..."), Err(Malformed::InvalidRef));
+    }
+
+    #[test]
+    fn scan_skips_fenced_code_blocks_but_not_inline_code() {
+        let md = "before aw:v1:a\n\
+                  ```text\n\
+                  1:8      resolves        aw:v1:a\n\
+                  ```\n\
+                  `aw:v1:b` inline\n\
+                  ~~~\n\
+                  aw:v1:c\n\
+                  ~~~~\n\
+                  after aw:v1:d\n";
+        let found = scan(md);
+        let got: Vec<_> = found.iter().map(|f| (f.text.as_str(), f.line)).collect();
+        assert_eq!(got, [("aw:v1:a", 1), ("aw:v1:b", 5), ("aw:v1:d", 9)]);
+    }
+
+    #[test]
+    fn fences_close_only_on_a_matching_run() {
+        // A shorter run or the other character does not close the fence.
+        let md = "````\n```\n~~~~\naw:v1:in\n   ````  \naw:v1:out\n";
+        assert_eq!(texts(md), ["aw:v1:out"]);
+        // Indented four spaces, or a backtick in the info string: not a fence.
+        assert_eq!(texts("    ```\naw:v1:x\n"), ["aw:v1:x"]);
+        assert_eq!(texts("``` a`b\naw:v1:x\n"), ["aw:v1:x"]);
+        // An unclosed fence runs to the end of the document, as it renders.
+        assert_eq!(texts("aw:v1:a\n```\naw:v1:b\n"), ["aw:v1:a"]);
     }
 
     #[test]

@@ -52,8 +52,27 @@ aw:v1:<session-id>@<rfc3339>/<rfc3339>      a time range
   `report --json` then gives no reference.
 
 `agent-witness check-citations <file> [--json]` scans the file for tokens
-starting with `aw:v<digit>` not preceded by a word character. Prose without
-such a token is ignored. Each citation gets one status:
+starting with `aw:v<digit>`. Prose without such a token is ignored. Scanning
+rules:
+
+- Only an ASCII letter or digit counts as a word character before `aw:`.
+  Japanese prose (`セッションaw:v1:<id>`) and markdown emphasis (`_aw:v1:<id>_`,
+  `**aw:v1:<id>**`) are scanned like any other text. A token glued to an ASCII
+  word (`IDaw:v1:<id>`) is reported as `malformed` (`no_word_boundary`), not
+  dropped, so a citation-shaped string never passes unchecked.
+- Emphasis underscores around a token are trimmed (as many trailing `_` as
+  precede it), and one trailing sentence `.` or `:`. A token ending in `..` is
+  kept whole, so a cut-off range (`#raw-1..`) is `malformed` instead of
+  resolving as a single event.
+- Fenced code blocks (CommonMark: a line indented at most three spaces that
+  starts with three or more backticks or tildes, closed by a run of the same
+  character at least as long, or by the end of the file) are skipped. Pasted
+  check output in a fence is therefore not counted again. Fences inside block
+  quotes or indented list items are not recognized and are still checked.
+  Inline code spans are checked, because `` `aw:v1:<id>` `` is the usual way to
+  write a citation.
+
+Each citation gets one status:
 
 | Status | Meaning |
 |---|---|
