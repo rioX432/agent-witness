@@ -46,21 +46,54 @@ Objective: produce this week's AI-usage audit from the local agent-witness recor
 Steps:
 1. Run: agent-witness digest --week --json
 2. Optionally run: agent-witness inventory --json   (configured vs. actually-used MCP servers / skills)
-3. From the JSON FACTS only, write a short markdown report that narrates:
+3. To cite evidence, get references (full ids only, never prefixes):
+   - agent-witness ls --json            -> session_id of each session; cite a
+     session as aw:v1:<session_id>
+   - agent-witness report <session_id> --json -> session_ref, and evidence_ref
+     on each timeline row (aw:v1:<session_id>#raw-<N>); cite those as written
+   - a time range is aw:v1:<session_id>@<start>/<end>, both RFC 3339 with an
+     explicit offset (Z or +09:00), e.g.
+     aw:v1:<session_id>@2026-12-01T23:50:00+09:00/2026-12-02T00:20:00+09:00
+4. From the JSON FACTS only, write a short markdown report to audit.md that narrates:
    - wasteful interaction loops (e.g. many near-identical commands / high tool-call
      counts for little delegated work)
    - oversized-model usage for mechanical work (large-model token totals against
      sessions that were mostly routine Bash/file edits)
    - top projects by delegated work (sessions, tool calls, tokens)
    - notable destructive-command flags (quote the count and severity)
+5. Run: agent-witness check-citations audit.md
+   Append its full output, unedited, to the end of the report under
+   "## Citation check". Exit 0 means every citation resolves; 1 means at least
+   one does not (fix or remove that citation, or leave it with the check
+   output showing it); 2 means the check could not run (say so).
 
 Rules:
 - The digest gives FACTS. Every "wasteful" / "oversized" / "worth reviewing" call
   is YOUR judgment — say so explicitly; never attribute it to the CLI.
 - If a session's usage sidecar is unavailable, the digest says so — report that
   honestly (absent usage is NOT zero tokens), do not guess its model or tokens.
+- Every specific session, event or time range you mention must carry an
+  aw:v1: citation copied from the commands above. Never write a citation you
+  did not read from their output, and never shorten a session id.
+- A resolving citation proves only that the evidence exists, not that your
+  description of it is right. Do not present the check as confirming your claims.
 - This report is a convenience summary, not the trusted read path (see below).
 ```
+
+## Citation check
+
+`check-citations` makes one thing mechanical: a report cannot point at
+evidence that was never recorded without the check saying so
+([ADR-0008](../adr/0008-citation-references.md), #79). For each `aw:v1:`
+citation in the file it reports `resolves`, `missing_session`,
+`missing_event`, `out_of_range`, `ambiguous`, `corrupt` or `malformed`, with
+the line and column in the report. It never prints event content, so the
+output is safe to append to the report.
+
+It does not judge whether a sentence is true. A real session can still be
+described wrongly, and prose without a citation is not checked at all. A
+report with no citations passes; if your routine requires them, check
+`summary.total` in `check-citations --json`.
 
 ## Trust boundary (do not drop this)
 
@@ -159,7 +192,9 @@ Digest window: last 7 UTC calendar days, 2026-07-05 00:00:00Z to 2026-07-11 14:5
 ```
 
 The agent then layers its **judgment** on those facts. Everything below is the
-agent's own reading, not CLI output (illustrative):
+agent's own reading, not CLI output (illustrative). The sample predates the
+citation step; one citation was added to show the form, and a real report
+would also end with the `check-citations` output:
 
 > **Weekly AI-usage audit** — 2 projects, 3 sessions this week.
 >
@@ -170,8 +205,9 @@ agent's own reading, not CLI output (illustrative):
 > - **Top project by delegated work:** `acme-web` (2 sessions, 7 tool calls),
 >   though `data-pipeline` carried the heavier token load.
 > - **Destructive-command flag:** 1 warning-severity hit in `acme-web` — the
->   matcher flagged a command's *class* (a force-push), not intent. Confirm it
->   yourself: `agent-witness report acme-web-sess-01`.
+>   matcher flagged a command's *class* (a force-push), not intent
+>   (`aw:v1:acme-web-sess-01`). Confirm it yourself:
+>   `agent-witness report acme-web-sess-01`.
 > - **Coverage caveat:** 1 `acme-web` session had no usage sidecar, so its tokens
 >   are excluded — that is unavailable, not zero.
 >
