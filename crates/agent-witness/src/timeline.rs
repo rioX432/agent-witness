@@ -12,13 +12,14 @@
 //! dropped or assumed successful. It surfaces as [`ToolStatus::NoResult`],
 //! because absence of a result is ambiguous, never evidence of success or failure.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use agent_witness_core::capture;
 use agent_witness_core::{
-    effective_agent, AgentBasis, AgentEvent, AgentIdentity, AgentName, Attribution, EventKind,
-    Source,
+    effective_agent, AgentBasis, AgentEvent, AgentIdentity, AgentName, Attribution,
+    CodexRolloutEvidence, CommandOutcome, EventKind, OutcomeStatus, Source,
 };
+use serde::Serialize;
 use serde_json::Value;
 
 /// Outcome of a tool call as observed from the hook stream.
@@ -78,6 +79,102 @@ pub struct TimelineEntry {
     pub call: AgentEvent,
     /// The paired result event (a tool's `PostToolUse`), if any.
     pub result: Option<AgentEvent>,
+    /// A Codex rollout outcome for this call's `tool_use_id`, attached by
+    /// [`attach_observed_outcomes`]. Separate `observed` evidence shown beside
+    /// the hook status; it never changes [`TimelineEntry::tool_status`].
+    pub observed: Option<CommandOutcome>,
+}
+
+/// Wording for an outcome taken from the Codex rollout, never from a hook.
+pub const OBSERVED_FROM_ROLLOUT: &str = "observed from rollout";
+
+impl TimelineEntry {
+    /// The status shown for a tool row: the hook-derived label, with any
+    /// rollout-observed exit code beside it, e.g.
+    /// `completed (exit 1, observed from rollout)`. `None` for meta rows.
+    pub fn status_text(&self) -> Option<String> {
+        let status = self.tool_status?;
+        Some(status_with_observed(status, self.observed.as_ref()))
+    }
+}
+
+/// Combine a hook status with an optional rollout outcome. Only a structured,
+/// non-conflicting exit code (or a recorded `declined`) is shown; an outcome
+/// without one leaves the hook label unchanged, so "exit unknown" stays unknown.
+pub fn status_with_observed(status: ToolStatus, observed: Option<&CommandOutcome>) -> String {
+    let note = observed.and_then(|o| ObservedOutcomeView::from(o).note());
+    match (status, note) {
+        (ToolStatus::Completed, Some(note)) => format!("completed ({note})"),
+        (status, Some(note)) => format!("{} ({note})", status.label()),
+        (status, None) => status.label().to_string(),
+    }
+}
+
+/// Serializable view of a rollout outcome for reports. Always `observed`
+/// evidence from the Codex rollout, kept apart from the hook `status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ObservedOutcomeView {
+    /// Always `codex_rollout`.
+    pub source: &'static str,
+    /// Always `observed` (ADR-0002).
+    pub attribution: Attribution,
+    /// Status recorded by the rollout (`completed`, `failed`, `declined`, `unreported`).
+    pub status: &'static str,
+    /// Structured exit code; omitted when absent, conflicting, or declined.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Set when rollout records for this call id disagreed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflicting: bool,
+}
+
+impl From<&CommandOutcome> for ObservedOutcomeView {
+    fn from(outcome: &CommandOutcome) -> Self {
+        Self {
+            source: agent_witness_core::codex_rollout::SOURCE_LABEL,
+            attribution: Attribution::Observed,
+            status: outcome.status.label(),
+            exit_code: outcome.displayable_exit(),
+            conflicting: outcome.conflicting,
+        }
+    }
+}
+
+impl ObservedOutcomeView {
+    /// The parenthetical shown beside a hook status, if the outcome says
+    /// anything displayable: `exit 1, observed from rollout`.
+    pub fn note(&self) -> Option<String> {
+        match self.exit_code {
+            Some(code) => Some(format!("exit {code}, {OBSERVED_FROM_ROLLOUT}")),
+            None if self.status == OutcomeStatus::Declined.label() && !self.conflicting => {
+                Some(format!("declined, {OBSERVED_FROM_ROLLOUT}"))
+            }
+            None => None,
+        }
+    }
+}
+
+/// Attach rollout outcomes to tool rows by exact `tool_use_id` == call id.
+///
+/// Codex passes the model's tool `call_id` as the hook `tool_use_id` (upstream
+/// `hook_runtime` / `tools::registry`); some tool paths may substitute another
+/// id, in which case nothing matches and nothing is attached — never a guess by
+/// order or timing. Returns how many distinct call ids were attached to at
+/// least one row (a call id repeated across rows counts once).
+pub fn attach_observed_outcomes(
+    entries: &mut [TimelineEntry],
+    evidence: &CodexRolloutEvidence,
+) -> usize {
+    let mut attached: BTreeSet<String> = BTreeSet::new();
+    for entry in entries.iter_mut().filter(|e| e.tool_status.is_some()) {
+        let id = str_field(&entry.call, FIELD_TOOL_USE_ID);
+        let outcome = id.and_then(|id| evidence.outcomes.get(id)).cloned();
+        if let (Some(id), Some(_)) = (id, &outcome) {
+            attached.insert(id.to_string());
+        }
+        entry.observed = outcome;
+    }
+    attached.len()
 }
 
 /// Group events (in file order) into timeline entries.
@@ -128,6 +225,7 @@ pub fn build_timeline(events: &[AgentEvent]) -> Vec<TimelineEntry> {
                     summary: tool_summary(ev),
                     call: ev.clone(),
                     result,
+                    observed: None,
                 });
             }
             EventKind::ToolResult | EventKind::ToolFailure => {
@@ -147,6 +245,7 @@ pub fn build_timeline(events: &[AgentEvent]) -> Vec<TimelineEntry> {
                     summary: tool_summary(ev),
                     call: ev.clone(),
                     result: None,
+                    observed: None,
                 });
             }
             _ => entries.push(TimelineEntry {
@@ -160,6 +259,7 @@ pub fn build_timeline(events: &[AgentEvent]) -> Vec<TimelineEntry> {
                 summary: meta_summary(ev),
                 call: ev.clone(),
                 result: None,
+                observed: None,
             }),
         }
     }
@@ -495,5 +595,141 @@ mod tests {
         let row = build_timeline(&[call.clone(), result]).remove(0);
         assert_eq!(row.tool_status, Some(ToolStatus::Completed));
         assert_eq!(row.agent, call.agent);
+    }
+
+    fn outcome(status: OutcomeStatus, exit_code: Option<i32>) -> CommandOutcome {
+        CommandOutcome {
+            status,
+            exit_code,
+            shape: "item_completed".to_string(),
+            conflicting: false,
+        }
+    }
+
+    #[test]
+    fn structured_exit_is_shown_beside_the_hook_status_not_in_it() {
+        let failed_exit = outcome(OutcomeStatus::Failed, Some(1));
+        assert_eq!(
+            status_with_observed(ToolStatus::Completed, Some(&failed_exit)),
+            "completed (exit 1, observed from rollout)"
+        );
+        assert_eq!(
+            status_with_observed(ToolStatus::Failed, Some(&failed_exit)),
+            "failed (exit 1, observed from rollout)"
+        );
+        // A hook that never reported a result stays "no result".
+        assert!(
+            status_with_observed(ToolStatus::NoResult, Some(&failed_exit))
+                .starts_with(ToolStatus::NoResult.label())
+        );
+    }
+
+    #[test]
+    fn outcome_without_structured_exit_leaves_the_hook_label_unchanged() {
+        let no_exit = outcome(OutcomeStatus::Completed, None);
+        assert_eq!(
+            status_with_observed(ToolStatus::Completed, Some(&no_exit)),
+            ToolStatus::Completed.label()
+        );
+        assert_eq!(
+            status_with_observed(ToolStatus::Completed, None),
+            ToolStatus::Completed.label()
+        );
+        let mut conflicting = outcome(OutcomeStatus::Completed, Some(0));
+        conflicting.conflicting = true;
+        assert_eq!(
+            status_with_observed(ToolStatus::Completed, Some(&conflicting)),
+            ToolStatus::Completed.label()
+        );
+        let declined = outcome(OutcomeStatus::Declined, Some(1));
+        assert_eq!(
+            status_with_observed(ToolStatus::Completed, Some(&declined)),
+            "completed (declined, observed from rollout)"
+        );
+    }
+
+    #[test]
+    fn outcomes_attach_by_exact_call_id_only() {
+        let codex = |ts, kind, payload| {
+            let mut event = ev(ts, kind, payload);
+            event.agent = Some(AgentIdentity::configured(AgentName::Codex));
+            event
+        };
+        let mut entries = build_timeline(&[
+            codex(
+                1,
+                EventKind::ToolCall,
+                json!({"tool_name": "Bash", "tool_use_id": "call_a", "tool_input": {"command": "x"}}),
+            ),
+            codex(
+                2,
+                EventKind::ToolResult,
+                json!({"tool_name": "Bash", "tool_use_id": "call_a"}),
+            ),
+            codex(
+                3,
+                EventKind::ToolCall,
+                json!({"tool_name": "Bash", "tool_use_id": "call_b", "tool_input": {"command": "y"}}),
+            ),
+        ]);
+        let mut evidence = CodexRolloutEvidence::new("s");
+        evidence.outcomes.insert(
+            "call_a".to_string(),
+            outcome(OutcomeStatus::Failed, Some(2)),
+        );
+        evidence.outcomes.insert(
+            "call_A".to_string(),
+            outcome(OutcomeStatus::Completed, Some(0)),
+        );
+
+        let attached = attach_observed_outcomes(&mut entries, &evidence);
+
+        assert_eq!(attached, 1);
+        assert_eq!(
+            entries[0].status_text().as_deref(),
+            Some("completed (exit 2, observed from rollout)")
+        );
+        // The hook status itself is untouched.
+        assert_eq!(entries[0].tool_status, Some(ToolStatus::Completed));
+        assert_eq!(entries[1].observed, None);
+        assert_eq!(entries[1].tool_status, Some(ToolStatus::NoResult));
+    }
+
+    #[test]
+    fn matched_count_is_distinct_call_ids_not_rows() {
+        let codex = |ts: i64, payload: Value| {
+            let mut event = AgentEvent::new(
+                ts,
+                "s",
+                Source::Hooks,
+                EventKind::ToolCall,
+                Attribution::Direct,
+                CONFIDENCE_CERTAIN,
+                payload,
+            );
+            event.agent = Some(AgentIdentity::configured(AgentName::Codex));
+            event
+        };
+        // Two rows carry the same call id (e.g. a repeated hook delivery).
+        let mut entries = build_timeline(&[
+            codex(
+                1,
+                json!({"tool_name": "Bash", "tool_use_id": "call_a", "tool_input": {"command": "x"}}),
+            ),
+            codex(
+                2,
+                json!({"tool_name": "Bash", "tool_use_id": "call_a", "tool_input": {"command": "x"}}),
+            ),
+        ]);
+        let mut evidence = CodexRolloutEvidence::new("s");
+        evidence.outcomes.insert(
+            "call_a".to_string(),
+            outcome(OutcomeStatus::Completed, Some(0)),
+        );
+
+        let attached = attach_observed_outcomes(&mut entries, &evidence);
+
+        assert_eq!(attached, 1);
+        assert!(entries.iter().all(|e| e.observed.is_some()));
     }
 }

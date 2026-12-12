@@ -19,7 +19,7 @@
 
 use agent_witness_core::{
     session_agent, session_gaps, AgentBasis, AgentEvent, AgentIdentity, AgentName, Attribution,
-    RecordingGaps, SessionRead, Source,
+    CodexRolloutEvidence, RecordingGaps, SessionRead, Source,
 };
 use anyhow::Result;
 use serde::Serialize;
@@ -30,7 +30,10 @@ use crate::claim::{build_claim_vs_reality, ClaimVsReality};
 use crate::file_refs::file_references;
 use crate::flags::{flags_for_command, Flag};
 use crate::timefmt::{format_duration_ms, format_offset_ms, format_utc};
-use crate::timeline::{build_timeline, tool_call_count, TimelineEntry, OMITTED_BY_CAPTURE};
+use crate::timeline::{
+    attach_observed_outcomes, build_timeline, tool_call_count, ObservedOutcomeView, TimelineEntry,
+    OMITTED_BY_CAPTURE,
+};
 use agent_witness_core::capture;
 
 /// Stable substring guaranteed to appear in every report's observation-scope
@@ -79,8 +82,42 @@ pub struct SessionReport {
     /// What the record says is missing or doubtful (#97). Always present in
     /// JSON; empty means none of the listed gaps was found, not full capture.
     pub recording_gaps: RecordingGaps,
+    /// Secondary Codex rollout evidence, when the opt-in adapter produced a
+    /// sidecar for this session. Omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_rollout: Option<RolloutSection>,
     /// Observation-scope disclaimer lines (always present; ADR-0002).
     pub disclaimer: Vec<String>,
+}
+
+/// Summary of the Codex rollout sidecar: provenance and coverage, never prose.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RolloutSection {
+    /// Adapter that produced it (`codex_rollout_v1`).
+    pub adapter: String,
+    /// Always `observed`.
+    pub attribution: Attribution,
+    /// `session_meta.cli_version` values recorded in the rollout.
+    pub cli_versions: Vec<String>,
+    /// `turn_context.model` values recorded in the rollout.
+    pub models: Vec<String>,
+    /// Aborted turns recorded in the rollout (`turn_id`, `reason`).
+    pub interrupts: Vec<agent_witness_core::TurnInterrupt>,
+    /// Structured outcomes in the rollout.
+    pub outcomes: usize,
+    /// Distinct rollout call ids attached to at least one recorded hook tool
+    /// call (a call id that appears on several timeline rows counts once).
+    pub outcomes_matched: usize,
+    /// Text-only tool outputs: exit unknown, text not parsed or stored.
+    pub unstructured_outputs: usize,
+    /// Rollout line accounting.
+    pub lines: agent_witness_core::RolloutStats,
+    /// Where the parsed field names come from and how far they are verified.
+    pub format_basis: String,
+    /// Set when the latest rollout read was skipped (e.g. over the byte cap);
+    /// the counts above then reflect earlier reads only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_skipped: Option<agent_witness_core::RolloutReadSkip>,
 }
 
 /// Headline metrics for the summary section.
@@ -125,6 +162,9 @@ pub struct CommandRun {
     pub duration_ms: Option<i64>,
     /// Attribution of the call (ADR-0002).
     pub attribution: Attribution,
+    /// Codex rollout outcome for this call, shown beside `status`, never in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed: Option<ObservedOutcomeView>,
 }
 
 /// One condensed timeline row (a call folded together with its result).
@@ -149,6 +189,9 @@ pub struct TimelineDigestEntry {
     /// (`aw:v1:<id>#<raw_event_ref>`, ADR-0008); `None` when the event carries
     /// no citable `raw_event_ref`. Check citations with `check-citations`.
     pub evidence_ref: Option<String>,
+    /// Codex rollout outcome for this call, shown beside `status`, never in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed: Option<ObservedOutcomeView>,
 }
 
 /// Build a [`SessionReport`] from a session read.
@@ -160,7 +203,35 @@ pub fn build_report(
     read: &SessionRead,
     started_ms: Option<i64>,
 ) -> SessionReport {
-    let entries = build_timeline(&read.events);
+    build_report_with_rollout(session_id, read, started_ms, None)
+}
+
+/// [`build_report`] plus the session's Codex rollout sidecar, if any. Rollout
+/// outcomes are attached beside hook statuses by exact call id; hook statuses,
+/// counts and the claim panel's statuses are unchanged. Pure.
+pub fn build_report_with_rollout(
+    session_id: &str,
+    read: &SessionRead,
+    started_ms: Option<i64>,
+    rollout: Option<&CodexRolloutEvidence>,
+) -> SessionReport {
+    let mut entries = build_timeline(&read.events);
+    let codex_rollout = rollout.map(|evidence| {
+        let outcomes_matched = attach_observed_outcomes(&mut entries, evidence);
+        RolloutSection {
+            adapter: evidence.adapter.clone(),
+            attribution: evidence.attribution,
+            cli_versions: evidence.cli_versions.clone(),
+            models: evidence.models.clone(),
+            interrupts: evidence.interrupts.clone(),
+            outcomes: evidence.outcomes.len(),
+            outcomes_matched,
+            unstructured_outputs: evidence.unstructured_outputs,
+            lines: evidence.stats.clone(),
+            format_basis: evidence.format_basis.clone(),
+            read_skipped: evidence.read_skipped.clone(),
+        }
+    });
     let first_ts = read.events.first().map(|e| e.ts);
     let base_ts = first_ts.unwrap_or(0);
     let duration_ms = match (read.events.first(), read.events.last()) {
@@ -208,6 +279,9 @@ pub fn build_report(
              here, not empty or unchanged."
         ));
     }
+    if rollout.is_some() {
+        disclaimer.push(ROLLOUT_SCOPE_LINE.to_string());
+    }
     SessionReport {
         agent,
         session_id: session_id.to_string(),
@@ -219,9 +293,13 @@ pub fn build_report(
         commands,
         timeline,
         recording_gaps: session_gaps(&read.events),
+        codex_rollout,
         disclaimer,
     }
 }
+
+/// Disclaimer line added when Codex rollout evidence is shown.
+const ROLLOUT_SCOPE_LINE: &str = "Exit codes marked \"observed from rollout\" come from the Codex rollout file (best-effort secondary source; its format is not a stable contract and this adapter has not been validated against a live rollout). They never change the hook status; a text-only tool output stays exit unknown.";
 
 /// Distinct paths referenced by recorded tool inputs, in first-seen order.
 fn collect_touched_files(entries: &[TimelineEntry]) -> Vec<TouchedFile> {
@@ -266,6 +344,7 @@ fn collect_commands(entries: &[TimelineEntry]) -> Vec<CommandRun> {
                 status: entry.tool_status.map(|s| s.json_label()).unwrap_or(ABSENT),
                 duration_ms: entry.duration_ms,
                 attribution: entry.attribution,
+                observed: entry.observed.as_ref().map(ObservedOutcomeView::from),
             })
         })
         .collect()
@@ -302,6 +381,7 @@ fn collect_timeline(
             duration_ms: entry.duration_ms,
             summary: entry.summary.clone(),
             evidence_ref: event_ref(session_id, entry.call.raw_event_ref.as_deref()),
+            observed: entry.observed.as_ref().map(ObservedOutcomeView::from),
         })
         .collect()
 }
@@ -337,6 +417,16 @@ pub(crate) fn human_status(status: &str) -> &str {
         "completed (exit unknown)"
     } else {
         status
+    }
+}
+
+/// [`human_status`] with a rollout-observed outcome beside it, e.g.
+/// `completed (exit 1, observed from rollout)`.
+pub(crate) fn human_status_with(status: &str, observed: Option<&ObservedOutcomeView>) -> String {
+    match observed.and_then(ObservedOutcomeView::note) {
+        Some(note) if status == "completed" => format!("completed ({note})"),
+        Some(note) => format!("{status} ({note})"),
+        None => human_status(status).to_string(),
     }
 }
 
@@ -456,6 +546,7 @@ fn render_markdown(report: &SessionReport) -> String {
     render_commands(&mut out, &report.commands);
     render_timeline(&mut out, &report.timeline);
     render_recording_gaps(&mut out, &report.recording_gaps);
+    render_rollout(&mut out, &report.codex_rollout);
     render_scope(&mut out, &report.disclaimer);
 
     out
@@ -556,7 +647,7 @@ fn render_claim_vs_reality(out: &mut String, claim: &Option<ClaimVsReality>) {
                     "- `{}` — {}, {} ({}){}",
                     cmd.command,
                     cmd.kind,
-                    human_status(cmd.status),
+                    human_status_with(cmd.status, cmd.observed.as_ref()),
                     attribution_word(cmd.attribution),
                     agent_suffix(&cmd.agent),
                 ),
@@ -641,7 +732,7 @@ fn render_commands(out: &mut String, commands: &[CommandRun]) {
             &format!(
                 "- `{}` — {}{} ({}){}",
                 cmd.command,
-                human_status(cmd.status),
+                human_status_with(cmd.status, cmd.observed.as_ref()),
                 duration,
                 attribution_word(cmd.attribution),
                 agent_suffix(&cmd.agent),
@@ -649,6 +740,125 @@ fn render_commands(out: &mut String, commands: &[CommandRun]) {
         );
     }
     push_line(out, "");
+}
+
+/// Render the Codex rollout evidence section (only when a sidecar exists).
+fn render_rollout(out: &mut String, section: &Option<RolloutSection>) {
+    let Some(section) = section else {
+        return;
+    };
+    push_line(out, "## Codex rollout evidence (observed)");
+    push_line(out, "");
+    push_line(
+        out,
+        "_Secondary source, read from the hook's `transcript_path`. No prompt, reasoning or command output is copied._",
+    );
+    push_line(out, "");
+    let list = |items: &[String]| {
+        if items.is_empty() {
+            ABSENT.to_string()
+        } else {
+            items
+                .iter()
+                .map(|item| escape_markdown(item))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    push_line(
+        out,
+        &format!("- Adapter: {}", escape_markdown(&section.adapter)),
+    );
+    push_line(
+        out,
+        &format!("- CLI version: {}", list(&section.cli_versions)),
+    );
+    push_line(out, &format!("- Models: {}", list(&section.models)));
+    push_line(
+        out,
+        &format!(
+            "- Structured outcomes: {} ({} matched to a recorded call)",
+            section.outcomes, section.outcomes_matched
+        ),
+    );
+    push_line(
+        out,
+        &format!(
+            "- Text-only tool outputs (exit unknown): {}",
+            section.unstructured_outputs
+        ),
+    );
+    if section.interrupts.is_empty() {
+        push_line(out, "- Aborted turns: 0");
+    } else {
+        let reasons: Vec<String> = section
+            .interrupts
+            .iter()
+            .map(|i| match &i.turn_id {
+                Some(turn) => format!("{} ({})", escape_markdown(&i.reason), escape_markdown(turn)),
+                None => escape_markdown(&i.reason),
+            })
+            .collect();
+        push_line(
+            out,
+            &format!(
+                "- Aborted turns: {} — {}",
+                section.interrupts.len(),
+                reasons.join(", ")
+            ),
+        );
+    }
+    let lines = &section.lines;
+    push_line(
+        out,
+        &format!(
+            "- Rollout lines: {} (used {}, known-but-ignored {}, unrecognized {}, unparseable {}, malformed {})",
+            lines.total_lines,
+            lines.extracted,
+            lines.ignored_known,
+            lines.skipped_unrecognized,
+            lines.skipped_unparseable,
+            lines.malformed
+        ),
+    );
+    if let Some(skip) = &section.read_skipped {
+        let size = skip.would_read_bytes.map_or_else(
+            || "decompressed output".to_string(),
+            |n| format!("{n} bytes"),
+        );
+        push_line(
+            out,
+            &format!(
+                "- Latest read skipped: {} ({size} over the {}-byte cap); counts above are from earlier reads",
+                escape_markdown(&skip.reason),
+                skip.limit_bytes
+            ),
+        );
+    }
+    push_line(
+        out,
+        &format!("- Format basis: {}", escape_markdown(&section.format_basis)),
+    );
+    push_line(out, "");
+}
+
+/// Backslash-escape the characters that can start inline markdown (emphasis,
+/// code, links, HTML, entities, tables, strikethrough) in a value copied from
+/// the rollout sidecar. Rollout tokens are checked to be short printable ASCII
+/// without spaces, but may still contain these; CommonMark allows a backslash
+/// before any ASCII punctuation, so escaping never changes the rendered text.
+fn escape_markdown(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~' | '&' | '#' | '!'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn render_timeline(out: &mut String, timeline: &[TimelineDigestEntry]) {
@@ -663,7 +873,10 @@ fn render_timeline(out: &mut String, timeline: &[TimelineDigestEntry]) {
         let offset = format_offset_ms(entry.offset_ms);
         let mut tag = entry.tag.clone();
         if let Some(status) = entry.status {
-            tag.push_str(&format!(" [{}]", human_status(status)));
+            tag.push_str(&format!(
+                " [{}]",
+                human_status_with(status, entry.observed.as_ref())
+            ));
             if let Some(duration) = entry.duration_ms {
                 tag.push_str(&format!(" ({})", format_duration_ms(duration)));
             }
@@ -1392,5 +1605,43 @@ mod tests {
             .disclaimer
             .iter()
             .any(|line| line.contains("fires no completion hook")));
+    }
+
+    #[test]
+    fn rollout_tokens_are_markdown_escaped_and_a_skipped_read_is_shown() {
+        let mut evidence = agent_witness_core::CodexRolloutEvidence::new("s");
+        evidence.models = vec!["m*odel_x".to_string()];
+        evidence.cli_versions = vec!["0.1<b>".to_string()];
+        evidence.interrupts = vec![agent_witness_core::TurnInterrupt {
+            turn_id: Some("[t](u)".to_string()),
+            reason: "review_ended".to_string(),
+        }];
+        evidence.read_skipped = Some(agent_witness_core::RolloutReadSkip {
+            reason: "over_byte_cap".to_string(),
+            limit_bytes: 10,
+            would_read_bytes: Some(20),
+            compressed: false,
+        });
+
+        let report =
+            build_report_with_rollout("s", &read_with(Vec::new(), 0), None, Some(&evidence));
+        let markdown = render_markdown(&report);
+
+        assert!(markdown.contains("- Models: m\\*odel\\_x"));
+        assert!(markdown.contains("- CLI version: 0.1\\<b\\>"));
+        assert!(markdown.contains("review\\_ended (\\[t\\](u))"));
+        assert!(markdown
+            .contains("- Latest read skipped: over\\_byte\\_cap (20 bytes over the 10-byte cap)"));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            json["codex_rollout"]["read_skipped"]["limit_bytes"],
+            json!(10)
+        );
+    }
+
+    #[test]
+    fn escape_markdown_leaves_plain_tokens_alone() {
+        assert_eq!(escape_markdown("gpt-5.5-codex"), "gpt-5.5-codex");
+        assert_eq!(escape_markdown("a&b|c~d`e"), "a\\&b\\|c\\~d\\`e");
     }
 }

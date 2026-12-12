@@ -28,6 +28,8 @@ use anyhow::Result;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
+use crate::transcript::AdapterOptions;
+
 /// Byte the daemon sends once the payload is durably persisted (ASCII ACK).
 pub const ACK_BYTE: u8 = 0x06;
 // An old daemon must not acknowledge an envelope it mistook for raw hook JSON.
@@ -200,7 +202,7 @@ pub async fn run_emit_with_agent(
         sessions_root,
         payload,
         false,
-        transcript_enabled,
+        AdapterOptions::transcript_only(transcript_enabled),
         agent,
         CaptureProfile::Full,
     )
@@ -225,9 +227,31 @@ pub async fn run_emit_with_profile(
         sessions_root,
         payload,
         false,
-        transcript_enabled,
+        AdapterOptions::transcript_only(transcript_enabled),
         agent,
         profile,
+    )
+    .await
+}
+
+/// [`run_emit_with_agent`] with explicit secondary-adapter options (#86). The
+/// options apply on the fallback path only; when the daemon acks, `watch` owns
+/// them.
+pub async fn run_emit_with_options(
+    socket: &Path,
+    sessions_root: &Path,
+    payload: String,
+    options: AdapterOptions,
+    agent: Option<AgentIdentity>,
+) -> Result<EmitOutcome> {
+    run_emit_decoded(
+        socket,
+        sessions_root,
+        payload,
+        false,
+        options,
+        agent,
+        CaptureProfile::Full,
     )
     .await
 }
@@ -244,6 +268,27 @@ pub async fn run_emit_bytes(
     agent: Option<AgentIdentity>,
     profile: CaptureProfile,
 ) -> Result<EmitOutcome> {
+    run_emit_bytes_with_options(
+        socket,
+        sessions_root,
+        stdin,
+        AdapterOptions::transcript_only(transcript_enabled),
+        agent,
+        profile,
+    )
+    .await
+}
+
+/// [`run_emit_bytes`] with explicit secondary-adapter options (#86); what
+/// `agent-witness emit` runs.
+pub async fn run_emit_bytes_with_options(
+    socket: &Path,
+    sessions_root: &Path,
+    stdin: Vec<u8>,
+    options: AdapterOptions,
+    agent: Option<AgentIdentity>,
+    profile: CaptureProfile,
+) -> Result<EmitOutcome> {
     let (payload, lossy_utf8) = match String::from_utf8(stdin) {
         Ok(text) => (text, false),
         Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
@@ -253,7 +298,7 @@ pub async fn run_emit_bytes(
         sessions_root,
         payload,
         lossy_utf8,
-        transcript_enabled,
+        options,
         agent,
         profile,
     )
@@ -265,18 +310,24 @@ async fn run_emit_decoded(
     sessions_root: &Path,
     payload: String,
     lossy_utf8: bool,
-    transcript_enabled: bool,
+    options: AdapterOptions,
     agent: Option<AgentIdentity>,
     profile: CaptureProfile,
 ) -> Result<EmitOutcome> {
     if profile != CaptureProfile::Full {
+        // The Codex rollout adapter (#86) stays off under a non-`full` profile:
+        // model and token usage are not on the `minimal-v1` allowlist.
+        let options = AdapterOptions {
+            codex_rollout: false,
+            ..options
+        };
         let input = FallbackInput {
             payload: &payload,
             lossy_utf8,
             agent,
             profile,
         };
-        fallback(sessions_root, input, transcript_enabled, Supplements::Run)?;
+        fallback(sessions_root, input, options, Supplements::Run)?;
         return Ok(EmitOutcome::Fallback);
     }
     // A lossy payload always travels in an envelope so the marker reaches the
@@ -317,7 +368,7 @@ async fn run_emit_decoded(
         agent,
         profile,
     };
-    fallback(sessions_root, input, transcript_enabled, supplements)?;
+    fallback(sessions_root, input, options, supplements)?;
     Ok(EmitOutcome::Fallback)
 }
 
@@ -368,7 +419,7 @@ struct FallbackInput<'a> {
 fn fallback(
     sessions_root: &Path,
     input: FallbackInput<'_>,
-    transcript_enabled: bool,
+    options: AdapterOptions,
     supplements: Supplements,
 ) -> Result<()> {
     let FallbackInput {
@@ -382,7 +433,7 @@ fn fallback(
     if supplements == Supplements::LeaveToDaemon {
         return Ok(());
     }
-    crate::transcript::ingest_on_stop(&mut receiver, payload, &SystemClock, transcript_enabled);
+    crate::transcript::ingest_on_stop_with(&mut receiver, payload, &SystemClock, options, agent);
     // Last, so the digest sidecar covers the transcript events just appended.
     crate::summary::refresh_on_stop(receiver.store(), payload);
     Ok(())
