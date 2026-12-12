@@ -421,6 +421,49 @@ It checks existence only. A resolving citation does not make the sentence citing
 it true, and prose without a citation is not checked. See
 [ADR-0008](docs/adr/0008-citation-references.md).
 
+## Task and run lineage: `tasks`
+
+A session is not a task. When one piece of work spans worktrees, a retry, a
+handoff from Claude Code to Codex or a worker, you (or your launcher) can
+declare it, and agent-witness records the declaration next to the session.
+Nothing is inferred from timing, and a session without a declaration belongs to
+no task.
+
+```bash
+# Opt in by setting variables before you start the agent; emit records them.
+export AGENT_WITNESS_TASK_ID=task-0001 AGENT_WITNESS_RUN_ID=run-a2 \
+       AGENT_WITNESS_ATTEMPT=2 AGENT_WITNESS_RETRY_OF=run-a1
+claude
+
+# Or bind a recorded session afterwards (full session id only).
+agent-witness tasks bind <session-id> --task task-0001 --run run-b1 --handoff-from run-a2
+
+agent-witness tasks                     # declared tasks; undeclared sessions are counted
+agent-witness tasks show task-0001 --json
+```
+
+Other variables: `AGENT_WITNESS_HANDOFF_FROM`, `AGENT_WITNESS_WORKER_OF`,
+`AGENT_WITNESS_PARENT_RUN`, `AGENT_WITNESS_REPOSITORY`, `AGENT_WITNESS_ISSUE`,
+`AGENT_WITNESS_PR`, `AGENT_WITNESS_HARNESS`, `AGENT_WITNESS_AGENT_VERSION`,
+`AGENT_WITNESS_MODEL`, `AGENT_WITNESS_HOST_ALIAS`. Ids allow `[A-Za-z0-9._:-]`
+(128 bytes); references and version labels also allow `/ # @ +` (256 bytes).
+Absolute and home paths, `..`, `//` URLs and embedded userinfo (`user@host:`,
+`user:token@host/`) are rejected, so use `owner/repo#99`, not a URL. This is a
+shape check, not a secret scanner: a relative label such as `a/b/c` is
+accepted. Don't put secrets in them: they are labels and are kept in minimized
+exports. Unset the
+variables when the task is done, or every later session is bound to it.
+
+The view keeps three kinds of fact apart: **declared** (what the variables or
+`bind` said, recorded as stated, not verified), **observed** (what hooks
+reported, such as the agent and subagent workers) and **inferred** (repository
+grouping from `digest`, labelled and never used as task identity). If the
+environment and `bind` disagree, both values are kept and the session is shown
+as `conflicting`. Each session carries its `aw:v1:<session-id>` reference.
+Whether Claude Code and Codex pass your shell's variables to hook commands has
+not been checked in a live session yet (#97); `tasks bind` works either way.
+See [ADR-0010](docs/adr/0010-task-run-lineage.md).
+
 ## Install
 
 ```bash

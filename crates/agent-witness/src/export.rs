@@ -9,7 +9,10 @@
 //! prompts, commands, file contents, tool output and final messages.
 
 use agent_witness_core::capture::{self, CAPTURE_MINIMAL_V1};
-use agent_witness_core::{session_agent, AgentEvent, AgentIdentity, RawRecord, SessionStore};
+use agent_witness_core::task::TaskDeclaration;
+use agent_witness_core::{
+    session_agent, AgentEvent, AgentIdentity, RawRecord, SessionStore, TaskDeclarationsRead,
+};
 use anyhow::Result;
 use serde::Serialize;
 
@@ -53,12 +56,40 @@ pub struct SessionExport {
     /// Unreadable raw lines skipped (`--full` only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_skipped_lines: Option<usize>,
+    /// Declared task context (issue #99), absent when the session has none.
+    /// Validated ids and labels only, so it is kept in minimized exports too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_context: Option<TaskContextExport>,
+}
+
+/// The session's declared task context sidecar, as recorded.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TaskContextExport {
+    /// Declarations in file order (`source`: `env` or `bind`).
+    pub declarations: Vec<TaskDeclaration>,
+    /// Unreadable sidecar lines skipped.
+    pub unreadable_lines: usize,
+    /// Lines of an unsupported contract version skipped.
+    pub unsupported_lines: usize,
+}
+
+fn task_context(store: &SessionStore, session_id: &str) -> Result<Option<TaskContextExport>> {
+    let read = store.read_task_declarations(session_id)?;
+    if read == TaskDeclarationsRead::default() {
+        return Ok(None);
+    }
+    Ok(Some(TaskContextExport {
+        declarations: read.declarations,
+        unreadable_lines: read.unreadable_lines,
+        unsupported_lines: read.unsupported_lines,
+    }))
 }
 
 /// Build the export for `session_id`. `full` must come from an explicit flag.
 pub fn build_export(store: &SessionStore, session_id: &str, full: bool) -> Result<SessionExport> {
     let read = store.read(session_id)?;
     let agent = session_agent(&read.events);
+    let task_context = task_context(store, session_id)?;
     if full {
         let raw = store.read_raw(session_id)?;
         return Ok(SessionExport {
@@ -72,6 +103,7 @@ pub fn build_export(store: &SessionStore, session_id: &str, full: bool) -> Resul
             events: read.events,
             raw_records: Some(raw.records),
             raw_skipped_lines: Some(raw.skipped_lines),
+            task_context,
         });
     }
     let events = read
@@ -93,6 +125,7 @@ pub fn build_export(store: &SessionStore, session_id: &str, full: bool) -> Resul
         events,
         raw_records: None,
         raw_skipped_lines: None,
+        task_context,
     })
 }
 

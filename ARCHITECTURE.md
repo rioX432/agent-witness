@@ -28,7 +28,8 @@ flowchart TD
 
 The store keeps `events.jsonl` (one `AgentEvent` per line, schema v1) next to
 `raw.jsonl` (canonical hook input, verbatim except disclosed signal-field omissions),
-`meta.json`, and derived `usage.json` when available. A derived `summary.json`
+`meta.json`, derived `usage.json` when available, and `task-context.jsonl` when a
+task context was declared (ADR-0010; declared metadata, not derived). A derived `summary.json`
 caches the per-session metrics `digest` needs; it is rebuilt from `events.jsonl`
 whenever its version or the source logs' fingerprint (length, mtime, tail hash)
 no longer match, so it is never authoritative (#87). This is local storage, not
@@ -64,6 +65,7 @@ crates/
     src/selector.rs     # @last / @N / @project: / @live: / id-prefix resolution
     src/liveness.rs     # pure "is this session running?" rule (store scan only); inferred stale_wait label
     src/health.rs       # pure capture-health helpers: raw-input classes, per-session recording gaps
+    src/task.rs         # declared task_context v1: validation, env input, per-session resolution
     src/transcript/     # versioned best-effort transcript adapter (transcript_v1)
     src/codex_rollout/  # pure, versioned Codex rollout parser (codex_rollout_v1; opt-in)
   agent-witness/      # binary: CLI (clap derive) + ratatui TUI
@@ -87,6 +89,7 @@ crates/
     src/citations.rs    # check-citations: aw:v1: evidence references, existence check (ADR-0008)
     src/testcmd.rs      # pure test/build/lint command classifier (flags.rs-style)
     src/repo.rs         # digest repository/task resolution: worktree path rule, .git read at digest time
+    src/tasks.rs        # tasks / tasks show / tasks bind: declared lineage view (ADR-0010)
 tests/fixtures/       # sanitized real-session hook/transcript JSONL (golden inputs)
 tools/fixtures/       # capture.sh + sanitize.py + checklist (fixture pipeline)
 docs/adr/             # architecture decision records
@@ -131,7 +134,8 @@ runs exactly the same gate.
 | [0005](docs/adr/0005-claim-vs-reality-verification.md) | Claim-vs-reality: claim-aware presentation, never claim extraction — evidence beside the final message, no truth verdict (proposed) |
 | [0007](docs/adr/0007-capture-profiles-retention-export.md) | Capture profiles (`full` default, opt-in `minimal`), owner-only new files, deliberate prune, minimized export; threat model (proposed) |
 | [0008](docs/adr/0008-citation-references.md) | Versioned `aw:v1:` evidence references (full session id + `raw_event_ref`) and a read-only citation existence check (proposed) |
+| [0010](docs/adr/0010-task-run-lineage.md) | Declared `task_context` v1 (env opt-in or `tasks bind`) in a per-session sidecar; read-only `tasks` view keeping declared / observed / inferred apart (proposed) |
 
 ## Proposed evolution (not implemented)
 
-See [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-evidence-infrastructure.md). Keep hook evidence canonical for the hook source, adapters independently labelled, and all derived indexes rebuildable. An explicit task/run contract links sessions; revision-bound manifests can reference independent checks and artifacts; sanitized exporters feed external dashboards. No source is elevated into semantic correctness. A task orchestrator or reviewer remains outside this library/CLI. Schema and privacy-default changes require maintainer review.
+See [ROADMAP.md](docs/ROADMAP.md) and [ADR-0006](docs/adr/0006-evidence-infrastructure.md). Keep hook evidence canonical for the hook source, adapters independently labelled, and all derived indexes rebuildable. An explicit task/run contract links sessions (declared context and a read-only view shipped as proposed in ADR-0010); revision-bound manifests can reference independent checks and artifacts; sanitized exporters feed external dashboards. No source is elevated into semantic correctness. A task orchestrator or reviewer remains outside this library/CLI. Schema and privacy-default changes require maintainer review.

@@ -1,0 +1,333 @@
+{
+  "schema": "agent-witness.task.v1",
+  "contract": "task_context_v1",
+  "scope_note": "Declared context is recorded as stated by a launcher, harness or `tasks bind` after validation; nobody verified it. Observed fields come from hook events. Inferred repository grouping is a presentation aid, not task identity. Sessions are never linked by time proximity, and a session without a declaration belongs to no task.",
+  "task_id": "task-0001",
+  "skipped_sessions": 0,
+  "runs": [
+    {
+      "run_id": "run-a1",
+      "attempts": [
+        1
+      ],
+      "parent": {
+        "status": "declared",
+        "run_ids": [
+          "run-plan"
+        ]
+      },
+      "links": [
+        {
+          "kind": "child_of",
+          "run_id": "run-plan",
+          "sources": [
+            "env"
+          ],
+          "target": "not_recorded"
+        }
+      ],
+      "sessions": [
+        {
+          "session_ref": "aw:v1:lineage-claude-a1",
+          "session_id": "lineage-claude-a1",
+          "context_status": "declared",
+          "declared": {
+            "fields": {
+              "agent_version": "claude-code@synthetic",
+              "attempt": 1,
+              "host_alias": "laptop",
+              "issue": "example/project#99",
+              "model": "synthetic-model",
+              "repository": "example/project",
+              "run_id": "run-a1",
+              "task_id": "task-0001"
+            },
+            "links": [
+              {
+                "kind": "child_of",
+                "run_id": "run-plan",
+                "sources": [
+                  "env"
+                ]
+              }
+            ],
+            "sources": [
+              "env"
+            ],
+            "conflicts": [],
+            "rejected": [],
+            "superseded_bindings": 0,
+            "unreadable_lines": 0,
+            "unsupported_lines": 0
+          },
+          "observed": {
+            "agent": {
+              "name": "claude-code",
+              "basis": "configured"
+            },
+            "first_ts": 1700000000000,
+            "last_ts": 1700000004000,
+            "event_count": 5,
+            "skipped_lines": 0,
+            "subagents": []
+          },
+          "inferred": {
+            "association": "inferred_repository_grouping",
+            "repository": "project",
+            "repo_path": "/home/user/project",
+            "checkout_path": "/home/user/project/.claude/worktrees/wt-a1",
+            "basis": "claude_worktree_path",
+            "inferred_as_of_now": false
+          }
+        }
+      ]
+    },
+    {
+      "run_id": "run-a2",
+      "attempts": [
+        2
+      ],
+      "parent": {
+        "status": "unknown",
+        "run_ids": []
+      },
+      "links": [
+        {
+          "kind": "retry_of",
+          "run_id": "run-a1",
+          "sources": [
+            "env"
+          ],
+          "target": "in_task"
+        }
+      ],
+      "sessions": [
+        {
+          "session_ref": "aw:v1:lineage-claude-a2",
+          "session_id": "lineage-claude-a2",
+          "context_status": "declared",
+          "declared": {
+            "fields": {
+              "attempt": 2,
+              "host_alias": "laptop",
+              "issue": "example/project#99",
+              "repository": "example/project",
+              "run_id": "run-a2",
+              "task_id": "task-0001"
+            },
+            "links": [
+              {
+                "kind": "retry_of",
+                "run_id": "run-a1",
+                "sources": [
+                  "env"
+                ]
+              }
+            ],
+            "sources": [
+              "env"
+            ],
+            "conflicts": [],
+            "rejected": [],
+            "superseded_bindings": 0,
+            "unreadable_lines": 0,
+            "unsupported_lines": 0
+          },
+          "observed": {
+            "agent": {
+              "name": "claude-code",
+              "basis": "configured"
+            },
+            "first_ts": 1700000060000,
+            "last_ts": 1700000068000,
+            "event_count": 9,
+            "skipped_lines": 0,
+            "subagents": [
+              {
+                "agent_id": "agent-0001",
+                "agent_type": "Explore",
+                "parent": "observed"
+              }
+            ]
+          },
+          "inferred": {
+            "association": "inferred_repository_grouping",
+            "repository": "project",
+            "repo_path": "/home/user/project",
+            "checkout_path": "/home/user/project/.claude/worktrees/wt-a2",
+            "basis": "claude_worktree_path",
+            "inferred_as_of_now": false
+          }
+        }
+      ]
+    },
+    {
+      "run_id": "run-b1",
+      "attempts": [
+        1
+      ],
+      "parent": {
+        "status": "unknown",
+        "run_ids": []
+      },
+      "links": [
+        {
+          "kind": "handoff_from",
+          "run_id": "run-a2",
+          "sources": [
+            "bind"
+          ],
+          "target": "in_task"
+        }
+      ],
+      "sessions": [
+        {
+          "session_ref": "aw:v1:lineage-codex-b1",
+          "session_id": "lineage-codex-b1",
+          "context_status": "declared",
+          "declared": {
+            "fields": {
+              "agent_version": "codex@synthetic",
+              "attempt": 1,
+              "repository": "example/project",
+              "run_id": "run-b1",
+              "task_id": "task-0001"
+            },
+            "links": [
+              {
+                "kind": "handoff_from",
+                "run_id": "run-a2",
+                "sources": [
+                  "bind"
+                ]
+              }
+            ],
+            "sources": [
+              "bind"
+            ],
+            "conflicts": [],
+            "rejected": [],
+            "superseded_bindings": 0,
+            "unreadable_lines": 0,
+            "unsupported_lines": 0
+          },
+          "observed": {
+            "agent": {
+              "name": "codex",
+              "basis": "configured"
+            },
+            "first_ts": 1700000120000,
+            "last_ts": 1700000124000,
+            "event_count": 5,
+            "skipped_lines": 0,
+            "subagents": []
+          },
+          "inferred": {
+            "association": "inferred_repository_grouping",
+            "repository": "project-b1",
+            "repo_path": "/home/user/project-b1",
+            "checkout_path": "/home/user/project-b1",
+            "basis": "recorded_cwd",
+            "inferred_as_of_now": false
+          }
+        }
+      ]
+    },
+    {
+      "run_id": "run-w1",
+      "attempts": [],
+      "parent": {
+        "status": "declared",
+        "run_ids": [
+          "run-b1"
+        ]
+      },
+      "links": [
+        {
+          "kind": "worker_of",
+          "run_id": "run-b1",
+          "sources": [
+            "env"
+          ],
+          "target": "in_task"
+        }
+      ],
+      "sessions": [
+        {
+          "session_ref": "aw:v1:lineage-codex-w1",
+          "session_id": "lineage-codex-w1",
+          "context_status": "declared",
+          "declared": {
+            "fields": {
+              "run_id": "run-w1",
+              "task_id": "task-0001"
+            },
+            "links": [
+              {
+                "kind": "worker_of",
+                "run_id": "run-b1",
+                "sources": [
+                  "env"
+                ]
+              }
+            ],
+            "sources": [
+              "env"
+            ],
+            "conflicts": [],
+            "rejected": [],
+            "superseded_bindings": 0,
+            "unreadable_lines": 0,
+            "unsupported_lines": 0
+          },
+          "observed": {
+            "agent": {
+              "name": "codex",
+              "basis": "configured"
+            },
+            "first_ts": 1700000125000,
+            "last_ts": 1700000129000,
+            "event_count": 5,
+            "skipped_lines": 0,
+            "subagents": []
+          },
+          "inferred": {
+            "association": "inferred_repository_grouping",
+            "repository": "project-b1",
+            "repo_path": "/home/user/project-b1",
+            "checkout_path": "/home/user/project-b1",
+            "basis": "recorded_cwd",
+            "inferred_as_of_now": false
+          }
+        }
+      ]
+    }
+  ],
+  "sessions_without_run": [],
+  "inferred_associations": [
+    {
+      "inferred": {
+        "association": "inferred_repository_grouping",
+        "repository": "project",
+        "repo_path": "/home/user/project"
+      },
+      "identity": false,
+      "session_ids": [
+        "lineage-claude-a1",
+        "lineage-claude-a2"
+      ]
+    },
+    {
+      "inferred": {
+        "association": "inferred_repository_grouping",
+        "repository": "project-b1",
+        "repo_path": "/home/user/project-b1"
+      },
+      "identity": false,
+      "session_ids": [
+        "lineage-codex-b1",
+        "lineage-codex-w1"
+      ]
+    }
+  ]
+}

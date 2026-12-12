@@ -73,6 +73,15 @@ prose the adapter must never copy into the store. Call ids are digit
 placeholders (`call_0000000000000001`); `fixtures_lint.rs` applies the same
 sanitization checks to `rollout.jsonl` and checks the synthetic labels.
 
+`task-lineage` (issue #99) is **synthetic**: a `scenario.json` (not a
+`hooks.jsonl`) listing, per session, the hook payloads `emit` receives, the
+`AGENT_WITNESS_*` variables present in the hook environment and an optional
+`tasks bind` declaration. It covers a Claude Code run and its retry with a
+subagent, a Codex handoff bound afterwards, a declared Codex worker run, an
+unrelated concurrent session in the same repository, an env/bind conflict and a
+declaration without a task id. Whether the agents pass these variables to hook
+commands was not observed.
+
 ## Scenarios
 
 | Directory | Flow | Why it matters |
