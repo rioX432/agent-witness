@@ -82,6 +82,18 @@ unrelated concurrent session in the same repository, an env/bind conflict and a
 declaration without a task id. Whether the agents pass these variables to hook
 commands was not observed.
 
+`digest-interventions` (issue #89) is **synthetic**: a `scenario.json` in the
+`task-lineage` shape (per session: agent, capture profile, hook environment
+and hook payloads), hand-written from the
+[Claude hooks reference](https://code.claude.com/docs/en/hooks). It covers an
+answered `AskUserQuestion`, a permission request followed by its permission
+prompt notification, an interrupted test command, a worker's unanswered
+question, recorded `git push` / `gh pr create`, a final message that mentions
+tests and builds, a declared retry with an automatic denial, a Codex session
+left waiting on a permission request (stale), a minimal-capture session and an
+input wait. The orderings and gaps are chosen to pin the digest rules; no wait,
+question or denial was captured.
+
 `otel-nested` (issue #101) is **synthetic**, hand-written from the
 [Claude hooks reference](https://code.claude.com/docs/en/hooks#subagentstop)
 for the OTLP export golden test: one worker with a completed, an unobserved
@@ -99,6 +111,7 @@ captured.
 | `session-flagged/` | **Synthetic**: `git push --force` then `rm -rf ~/` | Destructive-command flagging (issue #48): report's flags section, severity-sorted (critical `rm -rf ~/` above warning force-push) |
 | `claude-tool-failure/` | **Synthetic**: paired Bash failure and abort-shaped failure | Explicit `failed` and `interrupted`, with no inferred exit code |
 | `claude-subagent/` | **Synthetic**: two workers, one finishing after the main `Stop` | A worker's report is never the session's final message (issue #90) |
+| `digest-interventions/` | **Synthetic**: five sessions with questions, waits, interrupts, a worker, publish commands and final messages | Digest intervention/wait facts, claim tension and `digest --task` goldens (issue #89) |
 | `otel-nested/` | **Synthetic**: nested worker tool calls, a failure, unobserved results and an unstopped worker | OTLP export golden: nesting only by recorded `agent_id`, unknown outcomes stay unknown (issue #101) |
 | `codex-subagent/` | **Synthetic**: one worker around an unattributed Bash call | Subagent hooks map instead of becoming `error` events; no inferred attribution |
 | `codex-completed/` | **Synthetic**: successful and failing `cargo test`, both with `PostToolUse` | Codex hooks establish completion, never success; both commands remain `completed` |

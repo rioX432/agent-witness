@@ -1,0 +1,328 @@
+{
+  "schema": "agent-witness.digest-task.v1",
+  "task": "task-iv",
+  "window": {
+    "kind": "all",
+    "since_ms": null,
+    "now_ms": 1700007200000,
+    "time_zone": "UTC"
+  },
+  "selection": {
+    "basis": "declared_task_id",
+    "attribution": "declared",
+    "inferred_as_of_now": false,
+    "session_ids": [
+      "iv-claude-main",
+      "iv-claude-retry"
+    ],
+    "outside_window": {
+      "started_before": 0,
+      "unknown_start": 0
+    }
+  },
+  "final_messages_included": false,
+  "sessions": [
+    {
+      "session_ref": "aw:v1:iv-claude-main",
+      "session_id": "iv-claude-main",
+      "agent": {
+        "name": "claude-code",
+        "basis": "configured"
+      },
+      "context_status": "declared",
+      "start_ms": 1700000000000,
+      "duration_ms": 160000,
+      "first_cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+      "test_commands": [
+        {
+          "kind": "test",
+          "status": "interrupted",
+          "command": "cargo test --workspace",
+          "evidence_ref": "aw:v1:iv-claude-main#raw-6"
+        }
+      ],
+      "test_activity": {
+        "test": 1,
+        "build": 0,
+        "lint": 0,
+        "ok": 0,
+        "failed": 0,
+        "interrupted": 1,
+        "completed": 0,
+        "no_result": 0
+      },
+      "publish_commands": [
+        {
+          "command": "git_push",
+          "status": "ok",
+          "evidence_ref": "aw:v1:iv-claude-main#raw-12"
+        },
+        {
+          "command": "gh_pr_create",
+          "status": "ok",
+          "evidence_ref": "aw:v1:iv-claude-main#raw-14"
+        }
+      ],
+      "gh_pr_create_recorded": 1,
+      "git_push_recorded": 1,
+      "interventions": {
+        "sessions": 1,
+        "prompts_after_first": {
+          "total": 1,
+          "main": 1,
+          "workers": 0,
+          "refs": [
+            "aw:v1:iv-claude-main#raw-8"
+          ]
+        },
+        "interrupts": {
+          "total": 1,
+          "main": 1,
+          "workers": 0,
+          "refs": [
+            "aw:v1:iv-claude-main#raw-7"
+          ]
+        },
+        "permission_requests": {
+          "total": 1,
+          "main": 1,
+          "workers": 0,
+          "refs": [
+            "aw:v1:iv-claude-main#raw-4"
+          ]
+        },
+        "automatic_denials": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 1,
+          "main": 1,
+          "workers": 0,
+          "refs": [
+            "aw:v1:iv-claude-main#raw-5"
+          ]
+        },
+        "input_wait_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 1,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 30000,
+          "known_elapsed_max_ms": 30000,
+          "refs": [
+            "aw:v1:iv-claude-main#raw-4"
+          ]
+        },
+        "input_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "questions": {
+          "asked": 2,
+          "worker_calls": 1,
+          "gap_known": 1,
+          "gap_unknown": 1,
+          "known_gap_total_ms": 45000,
+          "known_gap_max_ms": 45000,
+          "refs": [
+            "aw:v1:iv-claude-main#raw-2",
+            "aw:v1:iv-claude-main#raw-10"
+          ]
+        }
+      },
+      "final_message_state": "stored",
+      "claim_tension": "The final message mentions tests and builds. Recorded test-like commands: 1 — 0 failed, 1 interrupted, 0 no-result; none has an `ok` or `completed` result.",
+      "minimized_events": 0,
+      "skipped_lines": 0
+    },
+    {
+      "session_ref": "aw:v1:iv-claude-retry",
+      "session_id": "iv-claude-retry",
+      "agent": {
+        "name": "claude-code",
+        "basis": "configured"
+      },
+      "context_status": "declared",
+      "start_ms": 1700000600000,
+      "duration_ms": 50000,
+      "first_cwd": "/home/user/project/.claude/worktrees/wt-iv1",
+      "test_commands": [
+        {
+          "kind": "test",
+          "status": "ok",
+          "command": "cargo test",
+          "evidence_ref": "aw:v1:iv-claude-retry#raw-3"
+        }
+      ],
+      "test_activity": {
+        "test": 1,
+        "build": 0,
+        "lint": 0,
+        "ok": 1,
+        "failed": 0,
+        "interrupted": 0,
+        "completed": 0,
+        "no_result": 0
+      },
+      "publish_commands": [],
+      "gh_pr_create_recorded": 0,
+      "git_push_recorded": 0,
+      "interventions": {
+        "sessions": 1,
+        "prompts_after_first": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 1,
+          "main": 1,
+          "workers": 0,
+          "refs": [
+            "aw:v1:iv-claude-retry#raw-2"
+          ]
+        },
+        "permission_prompt_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "input_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "questions": {
+          "asked": 0,
+          "worker_calls": 0,
+          "gap_known": 0,
+          "gap_unknown": 0,
+          "known_gap_total_ms": 0,
+          "known_gap_max_ms": null
+        }
+      },
+      "final_message_state": "stored",
+      "claim_tension": null,
+      "minimized_events": 0,
+      "skipped_lines": 0
+    }
+  ],
+  "totals": {
+    "sessions": 2,
+    "test_activity": {
+      "test": 2,
+      "build": 0,
+      "lint": 0,
+      "ok": 1,
+      "failed": 0,
+      "interrupted": 1,
+      "completed": 0,
+      "no_result": 0
+    },
+    "gh_pr_create_recorded": 1,
+    "git_push_recorded": 1,
+    "interventions": {
+      "sessions": 2,
+      "prompts_after_first": {
+        "total": 1,
+        "main": 1,
+        "workers": 0
+      },
+      "interrupts": {
+        "total": 1,
+        "main": 1,
+        "workers": 0
+      },
+      "permission_requests": {
+        "total": 1,
+        "main": 1,
+        "workers": 0
+      },
+      "automatic_denials": {
+        "total": 1,
+        "main": 1,
+        "workers": 0
+      },
+      "permission_prompt_notifications": {
+        "total": 1,
+        "main": 1,
+        "workers": 0
+      },
+      "input_wait_notifications": {
+        "total": 0,
+        "main": 0,
+        "workers": 0
+      },
+      "permission_waits": {
+        "episodes": 1,
+        "worker_episodes": 0,
+        "elapsed_known": 1,
+        "elapsed_unknown": 0,
+        "stale_wait_inferred": 0,
+        "known_elapsed_total_ms": 30000,
+        "known_elapsed_max_ms": 30000
+      },
+      "input_waits": {
+        "episodes": 0,
+        "worker_episodes": 0,
+        "elapsed_known": 0,
+        "elapsed_unknown": 0,
+        "stale_wait_inferred": 0,
+        "known_elapsed_total_ms": 0,
+        "known_elapsed_max_ms": null
+      },
+      "questions": {
+        "asked": 2,
+        "worker_calls": 1,
+        "gap_known": 1,
+        "gap_unknown": 1,
+        "known_gap_total_ms": 45000,
+        "known_gap_max_ms": 45000
+      }
+    },
+    "claim_tension_sessions": 1,
+    "minimal_capture_sessions": 0
+  },
+  "scope_note": "Sessions are selected by a declared task id when any session declares this name (declared: recorded as stated, not verified); otherwise by the inferred checkout grouping, which is not task identity. Command counts are recorded commands: a recorded `gh pr create` or `git push` is not proof that a pull request was opened or a push arrived. A test-like command's status is the recorded hook outcome; `no-result` is not a failure. Times are receive times of hook events."
+}

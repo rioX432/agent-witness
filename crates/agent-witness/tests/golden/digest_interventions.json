@@ -1,0 +1,1078 @@
+{
+  "window": {
+    "kind": "all",
+    "since_ms": null,
+    "now_ms": 1700007200000,
+    "time_zone": "UTC"
+  },
+  "projects": [
+    {
+      "agent": {
+        "name": "claude-code",
+        "basis": "configured"
+      },
+      "name": "project-c",
+      "path": "/home/user/project-c",
+      "is_unknown": false,
+      "sessions": 2,
+      "duration_ms": 350000,
+      "prompts": 3,
+      "tool_calls": 2,
+      "commands": 2,
+      "files_touched": 0,
+      "flags": {
+        "critical": 0,
+        "warning": 0
+      },
+      "test_activity": {
+        "test": 0,
+        "build": 1,
+        "lint": 0,
+        "ok": 0,
+        "failed": 0,
+        "interrupted": 0,
+        "completed": 0,
+        "no_result": 1
+      },
+      "per_model": [],
+      "models_used": [],
+      "sessions_usage_unavailable": 2,
+      "multi_cwd_sessions": 0,
+      "interventions": {
+        "sessions": 2,
+        "prompts_after_first": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "input_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 1,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 300000,
+          "known_elapsed_max_ms": 300000
+        },
+        "questions": {
+          "asked": 0,
+          "worker_calls": 0,
+          "gap_known": 0,
+          "gap_unknown": 0,
+          "known_gap_total_ms": 0,
+          "known_gap_max_ms": null
+        }
+      }
+    },
+    {
+      "agent": {
+        "name": "claude-code",
+        "basis": "configured"
+      },
+      "name": "project",
+      "path": "/home/user/project/.claude/worktrees/wt-iv1",
+      "is_unknown": false,
+      "sessions": 2,
+      "duration_ms": 210000,
+      "prompts": 3,
+      "tool_calls": 6,
+      "commands": 4,
+      "files_touched": 0,
+      "flags": {
+        "critical": 0,
+        "warning": 0
+      },
+      "test_activity": {
+        "test": 2,
+        "build": 0,
+        "lint": 0,
+        "ok": 1,
+        "failed": 0,
+        "interrupted": 1,
+        "completed": 0,
+        "no_result": 0
+      },
+      "per_model": [],
+      "models_used": [],
+      "sessions_usage_unavailable": 2,
+      "multi_cwd_sessions": 0,
+      "interventions": {
+        "sessions": 2,
+        "prompts_after_first": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 1,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 30000,
+          "known_elapsed_max_ms": 30000
+        },
+        "input_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "questions": {
+          "asked": 2,
+          "worker_calls": 1,
+          "gap_known": 1,
+          "gap_unknown": 1,
+          "known_gap_total_ms": 45000,
+          "known_gap_max_ms": 45000
+        }
+      }
+    },
+    {
+      "agent": {
+        "name": "codex",
+        "basis": "configured"
+      },
+      "name": "project-b",
+      "path": "/home/user/project-b",
+      "is_unknown": false,
+      "sessions": 1,
+      "duration_ms": 10000,
+      "prompts": 2,
+      "tool_calls": 1,
+      "commands": 1,
+      "files_touched": 0,
+      "flags": {
+        "critical": 0,
+        "warning": 0
+      },
+      "test_activity": {
+        "test": 0,
+        "build": 1,
+        "lint": 0,
+        "ok": 0,
+        "failed": 0,
+        "interrupted": 0,
+        "completed": 1,
+        "no_result": 0
+      },
+      "per_model": [],
+      "models_used": [],
+      "sessions_usage_unavailable": 1,
+      "multi_cwd_sessions": 0,
+      "interventions": {
+        "sessions": 1,
+        "prompts_after_first": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 1,
+          "stale_wait_inferred": 1,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "input_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "questions": {
+          "asked": 0,
+          "worker_calls": 0,
+          "gap_known": 0,
+          "gap_unknown": 0,
+          "known_gap_total_ms": 0,
+          "known_gap_max_ms": null
+        }
+      }
+    }
+  ],
+  "repositories": [
+    {
+      "name": "project",
+      "path": "/home/user/project",
+      "is_unknown": false,
+      "sessions": 2,
+      "interventions": {
+        "sessions": 2,
+        "prompts_after_first": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 1,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 30000,
+          "known_elapsed_max_ms": 30000
+        },
+        "input_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "questions": {
+          "asked": 2,
+          "worker_calls": 1,
+          "gap_known": 1,
+          "gap_unknown": 1,
+          "known_gap_total_ms": 45000,
+          "known_gap_max_ms": 45000
+        }
+      },
+      "tasks": [
+        {
+          "basis": "claude_worktree_path",
+          "inferred_as_of_now": false,
+          "agent": {
+            "name": "claude-code",
+            "basis": "configured"
+          },
+          "name": "wt-iv1",
+          "path": "/home/user/project/.claude/worktrees/wt-iv1",
+          "is_unknown": false,
+          "sessions": 2,
+          "duration_ms": 210000,
+          "prompts": 3,
+          "tool_calls": 6,
+          "commands": 4,
+          "files_touched": 0,
+          "flags": {
+            "critical": 0,
+            "warning": 0
+          },
+          "test_activity": {
+            "test": 2,
+            "build": 0,
+            "lint": 0,
+            "ok": 1,
+            "failed": 0,
+            "interrupted": 1,
+            "completed": 0,
+            "no_result": 0
+          },
+          "per_model": [],
+          "models_used": [],
+          "sessions_usage_unavailable": 2,
+          "multi_cwd_sessions": 0,
+          "interventions": {
+            "sessions": 2,
+            "prompts_after_first": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-claude-main#raw-8"
+              ]
+            },
+            "interrupts": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-claude-main#raw-7"
+              ]
+            },
+            "permission_requests": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-claude-main#raw-4"
+              ]
+            },
+            "automatic_denials": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-claude-retry#raw-2"
+              ]
+            },
+            "permission_prompt_notifications": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-claude-main#raw-5"
+              ]
+            },
+            "input_wait_notifications": {
+              "total": 0,
+              "main": 0,
+              "workers": 0
+            },
+            "permission_waits": {
+              "episodes": 1,
+              "worker_episodes": 0,
+              "elapsed_known": 1,
+              "elapsed_unknown": 0,
+              "stale_wait_inferred": 0,
+              "known_elapsed_total_ms": 30000,
+              "known_elapsed_max_ms": 30000,
+              "refs": [
+                "aw:v1:iv-claude-main#raw-4"
+              ]
+            },
+            "input_waits": {
+              "episodes": 0,
+              "worker_episodes": 0,
+              "elapsed_known": 0,
+              "elapsed_unknown": 0,
+              "stale_wait_inferred": 0,
+              "known_elapsed_total_ms": 0,
+              "known_elapsed_max_ms": null
+            },
+            "questions": {
+              "asked": 2,
+              "worker_calls": 1,
+              "gap_known": 1,
+              "gap_unknown": 1,
+              "known_gap_total_ms": 45000,
+              "known_gap_max_ms": 45000,
+              "refs": [
+                "aw:v1:iv-claude-main#raw-2",
+                "aw:v1:iv-claude-main#raw-10"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "project-c",
+      "path": "/home/user/project-c",
+      "is_unknown": false,
+      "sessions": 2,
+      "interventions": {
+        "sessions": 2,
+        "prompts_after_first": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "input_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 1,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 300000,
+          "known_elapsed_max_ms": 300000
+        },
+        "questions": {
+          "asked": 0,
+          "worker_calls": 0,
+          "gap_known": 0,
+          "gap_unknown": 0,
+          "known_gap_total_ms": 0,
+          "known_gap_max_ms": null
+        }
+      },
+      "tasks": [
+        {
+          "basis": "recorded_cwd",
+          "inferred_as_of_now": false,
+          "agent": {
+            "name": "claude-code",
+            "basis": "configured"
+          },
+          "name": "project-c",
+          "path": "/home/user/project-c",
+          "is_unknown": false,
+          "sessions": 2,
+          "duration_ms": 350000,
+          "prompts": 3,
+          "tool_calls": 2,
+          "commands": 2,
+          "files_touched": 0,
+          "flags": {
+            "critical": 0,
+            "warning": 0
+          },
+          "test_activity": {
+            "test": 0,
+            "build": 1,
+            "lint": 0,
+            "ok": 0,
+            "failed": 0,
+            "interrupted": 0,
+            "completed": 0,
+            "no_result": 1
+          },
+          "per_model": [],
+          "models_used": [],
+          "sessions_usage_unavailable": 2,
+          "multi_cwd_sessions": 0,
+          "interventions": {
+            "sessions": 2,
+            "prompts_after_first": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-claude-input#raw-5"
+              ]
+            },
+            "interrupts": {
+              "total": 0,
+              "main": 0,
+              "workers": 0
+            },
+            "permission_requests": {
+              "total": 0,
+              "main": 0,
+              "workers": 0
+            },
+            "automatic_denials": {
+              "total": 0,
+              "main": 0,
+              "workers": 0
+            },
+            "permission_prompt_notifications": {
+              "total": 0,
+              "main": 0,
+              "workers": 0
+            },
+            "input_wait_notifications": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-claude-input#raw-4"
+              ]
+            },
+            "permission_waits": {
+              "episodes": 0,
+              "worker_episodes": 0,
+              "elapsed_known": 0,
+              "elapsed_unknown": 0,
+              "stale_wait_inferred": 0,
+              "known_elapsed_total_ms": 0,
+              "known_elapsed_max_ms": null
+            },
+            "input_waits": {
+              "episodes": 1,
+              "worker_episodes": 0,
+              "elapsed_known": 1,
+              "elapsed_unknown": 0,
+              "stale_wait_inferred": 0,
+              "known_elapsed_total_ms": 300000,
+              "known_elapsed_max_ms": 300000,
+              "refs": [
+                "aw:v1:iv-claude-input#raw-4"
+              ]
+            },
+            "questions": {
+              "asked": 0,
+              "worker_calls": 0,
+              "gap_known": 0,
+              "gap_unknown": 0,
+              "known_gap_total_ms": 0,
+              "known_gap_max_ms": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "project-b",
+      "path": "/home/user/project-b",
+      "is_unknown": false,
+      "sessions": 1,
+      "interventions": {
+        "sessions": 1,
+        "prompts_after_first": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 1,
+          "stale_wait_inferred": 1,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "input_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "questions": {
+          "asked": 0,
+          "worker_calls": 0,
+          "gap_known": 0,
+          "gap_unknown": 0,
+          "known_gap_total_ms": 0,
+          "known_gap_max_ms": null
+        }
+      },
+      "tasks": [
+        {
+          "basis": "recorded_cwd",
+          "inferred_as_of_now": false,
+          "agent": {
+            "name": "codex",
+            "basis": "configured"
+          },
+          "name": "project-b",
+          "path": "/home/user/project-b",
+          "is_unknown": false,
+          "sessions": 1,
+          "duration_ms": 10000,
+          "prompts": 2,
+          "tool_calls": 1,
+          "commands": 1,
+          "files_touched": 0,
+          "flags": {
+            "critical": 0,
+            "warning": 0
+          },
+          "test_activity": {
+            "test": 0,
+            "build": 1,
+            "lint": 0,
+            "ok": 0,
+            "failed": 0,
+            "interrupted": 0,
+            "completed": 1,
+            "no_result": 0
+          },
+          "per_model": [],
+          "models_used": [],
+          "sessions_usage_unavailable": 1,
+          "multi_cwd_sessions": 0,
+          "interventions": {
+            "sessions": 1,
+            "prompts_after_first": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-codex-wait#raw-5"
+              ]
+            },
+            "interrupts": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-codex-wait#raw-4"
+              ]
+            },
+            "permission_requests": {
+              "total": 1,
+              "main": 1,
+              "workers": 0,
+              "refs": [
+                "aw:v1:iv-codex-wait#raw-6"
+              ]
+            },
+            "automatic_denials": {
+              "total": 0,
+              "main": 0,
+              "workers": 0
+            },
+            "permission_prompt_notifications": {
+              "total": 0,
+              "main": 0,
+              "workers": 0
+            },
+            "input_wait_notifications": {
+              "total": 0,
+              "main": 0,
+              "workers": 0
+            },
+            "permission_waits": {
+              "episodes": 1,
+              "worker_episodes": 0,
+              "elapsed_known": 0,
+              "elapsed_unknown": 1,
+              "stale_wait_inferred": 1,
+              "known_elapsed_total_ms": 0,
+              "known_elapsed_max_ms": null,
+              "refs": [
+                "aw:v1:iv-codex-wait#raw-6"
+              ]
+            },
+            "input_waits": {
+              "episodes": 0,
+              "worker_episodes": 0,
+              "elapsed_known": 0,
+              "elapsed_unknown": 0,
+              "stale_wait_inferred": 0,
+              "known_elapsed_total_ms": 0,
+              "known_elapsed_max_ms": null
+            },
+            "questions": {
+              "asked": 0,
+              "worker_calls": 0,
+              "gap_known": 0,
+              "gap_unknown": 0,
+              "known_gap_total_ms": 0,
+              "known_gap_max_ms": null
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "agent": {
+        "name": "claude-code",
+        "basis": "configured"
+      },
+      "label": "claude-code",
+      "sessions": 4,
+      "interventions": {
+        "sessions": 4,
+        "prompts_after_first": {
+          "total": 2,
+          "main": 2,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 1,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 30000,
+          "known_elapsed_max_ms": 30000
+        },
+        "input_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 1,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 300000,
+          "known_elapsed_max_ms": 300000
+        },
+        "questions": {
+          "asked": 2,
+          "worker_calls": 1,
+          "gap_known": 1,
+          "gap_unknown": 1,
+          "known_gap_total_ms": 45000,
+          "known_gap_max_ms": 45000
+        }
+      }
+    },
+    {
+      "agent": {
+        "name": "codex",
+        "basis": "configured"
+      },
+      "label": "codex",
+      "sessions": 1,
+      "interventions": {
+        "sessions": 1,
+        "prompts_after_first": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "interrupts": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "permission_requests": {
+          "total": 1,
+          "main": 1,
+          "workers": 0
+        },
+        "automatic_denials": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_prompt_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "input_wait_notifications": {
+          "total": 0,
+          "main": 0,
+          "workers": 0
+        },
+        "permission_waits": {
+          "episodes": 1,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 1,
+          "stale_wait_inferred": 1,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "input_waits": {
+          "episodes": 0,
+          "worker_episodes": 0,
+          "elapsed_known": 0,
+          "elapsed_unknown": 0,
+          "stale_wait_inferred": 0,
+          "known_elapsed_total_ms": 0,
+          "known_elapsed_max_ms": null
+        },
+        "questions": {
+          "asked": 0,
+          "worker_calls": 0,
+          "gap_known": 0,
+          "gap_unknown": 0,
+          "known_gap_total_ms": 0,
+          "known_gap_max_ms": null
+        }
+      }
+    }
+  ],
+  "claim_tensions": {
+    "sessions": 5,
+    "final_message_stored": 3,
+    "final_message_omitted_by_capture": 1,
+    "final_message_not_recorded": 1,
+    "omitted_session_refs": [
+      "aw:v1:iv-claude-minimal"
+    ],
+    "entries": [
+      {
+        "session_ref": "aw:v1:iv-claude-main",
+        "session_id": "iv-claude-main",
+        "agent": {
+          "name": "claude-code",
+          "basis": "configured"
+        },
+        "task_path": "/home/user/project/.claude/worktrees/wt-iv1",
+        "mentions": [
+          "tests",
+          "builds"
+        ],
+        "final_message_ref": "aw:v1:iv-claude-main#raw-16",
+        "test_activity": {
+          "test": 1,
+          "build": 0,
+          "lint": 0,
+          "ok": 0,
+          "failed": 0,
+          "interrupted": 1,
+          "completed": 0,
+          "no_result": 0
+        },
+        "restatement": "The final message mentions tests and builds. Recorded test-like commands: 1 — 0 failed, 1 interrupted, 0 no-result; none has an `ok` or `completed` result."
+      }
+    ]
+  },
+  "totals": {
+    "projects": 3,
+    "repositories": 3,
+    "tasks": 3,
+    "sessions": 5,
+    "duration_ms": 570000,
+    "prompts": 8,
+    "tool_calls": 9,
+    "commands": 7,
+    "files_touched": 0,
+    "flags": {
+      "critical": 0,
+      "warning": 0
+    },
+    "test_activity": {
+      "test": 2,
+      "build": 2,
+      "lint": 0,
+      "ok": 1,
+      "failed": 0,
+      "interrupted": 1,
+      "completed": 1,
+      "no_result": 1
+    },
+    "per_model": [],
+    "models_used": [],
+    "interventions": {
+      "sessions": 5,
+      "prompts_after_first": {
+        "total": 3,
+        "main": 3,
+        "workers": 0
+      },
+      "interrupts": {
+        "total": 2,
+        "main": 2,
+        "workers": 0
+      },
+      "permission_requests": {
+        "total": 2,
+        "main": 2,
+        "workers": 0
+      },
+      "automatic_denials": {
+        "total": 1,
+        "main": 1,
+        "workers": 0
+      },
+      "permission_prompt_notifications": {
+        "total": 1,
+        "main": 1,
+        "workers": 0
+      },
+      "input_wait_notifications": {
+        "total": 1,
+        "main": 1,
+        "workers": 0
+      },
+      "permission_waits": {
+        "episodes": 2,
+        "worker_episodes": 0,
+        "elapsed_known": 1,
+        "elapsed_unknown": 1,
+        "stale_wait_inferred": 1,
+        "known_elapsed_total_ms": 30000,
+        "known_elapsed_max_ms": 30000
+      },
+      "input_waits": {
+        "episodes": 1,
+        "worker_episodes": 0,
+        "elapsed_known": 1,
+        "elapsed_unknown": 0,
+        "stale_wait_inferred": 0,
+        "known_elapsed_total_ms": 300000,
+        "known_elapsed_max_ms": 300000
+      },
+      "questions": {
+        "asked": 2,
+        "worker_calls": 1,
+        "gap_known": 1,
+        "gap_unknown": 1,
+        "known_gap_total_ms": 45000,
+        "known_gap_max_ms": 45000
+      }
+    }
+  },
+  "honesty": {
+    "sessions_usage_unavailable": 5,
+    "unknown_project_sessions": 0,
+    "multi_cwd_sessions": 0,
+    "corrupt_lines": 0
+  }
+}

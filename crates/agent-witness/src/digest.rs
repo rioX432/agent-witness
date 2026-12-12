@@ -38,6 +38,14 @@
 //!   by the rules in [`crate::repo`]. The rule used is shown per task, and a
 //!   result read from the filesystem at digest time is labelled *inferred (as of
 //!   now)*. The flat first-cwd `projects` list is kept in the JSON unchanged.
+//! - **Interventions, waits and claim tension (issue #89).** Per task,
+//!   repository and agent: prompts after each session's first, interrupts,
+//!   permission requests and automatic denials, wait episodes and
+//!   `AskUserQuestion` receive-time gaps, each counted once from the event it
+//!   came from ([`crate::interventions`]); and a list of sessions whose stored
+//!   final message mentions tests or builds while no `ok`/`completed`
+//!   test-like command was recorded — restatements only (ADR-0005). The
+//!   `--task` view lives in [`crate::digest_task`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,8 +57,10 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::claim::test_command_runs;
+use crate::citations::{event_ref, session_ref};
+use crate::claim::{final_message_facts, test_command_runs, FinalMessageFacts, FinalMessageState};
 use crate::flags::{flags_for_command, FlagSeverity};
+use crate::interventions::{self, InterventionSummary, SessionInterventions};
 use crate::inventory::parse_relative_ms;
 use crate::project::project_label;
 use crate::repo::{self, RepoBasis, RepoResolution};
@@ -192,12 +202,12 @@ impl ZoneContext {
         &self.label
     }
 
-    fn is_utc(&self) -> bool {
+    pub(crate) fn is_utc(&self) -> bool {
         self.label == UTC_LABEL
     }
 
     /// Format an epoch-ms instant as local civil time with its offset.
-    fn format(&self, ms: i64) -> String {
+    pub(crate) fn format(&self, ms: i64) -> String {
         match Timestamp::from_millisecond(ms) {
             Ok(ts) => ts
                 .to_zoned_datetime(self.tz.clone())
@@ -265,7 +275,7 @@ pub struct TestActivity {
 
 impl TestActivity {
     /// Tally one classified command by kind and observed status.
-    fn record(&mut self, kind: &str, status: &str) {
+    pub fn record(&mut self, kind: &str, status: &str) {
         match kind {
             "test" => self.test += 1,
             "build" => self.build += 1,
@@ -283,7 +293,7 @@ impl TestActivity {
     }
 
     /// Add another activity's counts into this one.
-    fn merge(&mut self, other: &TestActivity) {
+    pub fn merge(&mut self, other: &TestActivity) {
         self.test += other.test;
         self.build += other.build;
         self.lint += other.lint;
@@ -295,7 +305,7 @@ impl TestActivity {
     }
 
     /// Total test-like commands recorded (test + build + lint).
-    fn total(&self) -> usize {
+    pub fn total(&self) -> usize {
         self.test + self.build + self.lint
     }
 }
@@ -449,6 +459,9 @@ pub struct ProjectDigest {
     /// Sessions attributed here that spanned more than one distinct cwd (they are
     /// attributed to their first observed cwd; disclosed, never silent).
     pub multi_cwd_sessions: usize,
+    /// Intervention and wait facts (issue #89). References are kept on tasks
+    /// only; the flat project list carries counts.
+    pub interventions: InterventionSummary,
 }
 
 /// One task (checkout) inside a repository, per agent (issue #88).
@@ -474,8 +487,66 @@ pub struct RepositoryDigest {
     pub is_unknown: bool,
     /// Sessions attributed to this repository, across all tasks and agents.
     pub sessions: usize,
+    /// Intervention and wait facts summed over the tasks (counts only; the
+    /// references are on each task).
+    pub interventions: InterventionSummary,
     /// Tasks, most-active first.
     pub tasks: Vec<TaskDigest>,
+}
+
+/// Intervention and wait facts per agent across every task (issue #89).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AgentDigest {
+    /// Agent identity (absent when sessions recorded none, or mixed agents).
+    pub agent: Option<AgentIdentity>,
+    /// Display label (`claude-code`, `codex`, `unknown`, ...).
+    pub label: String,
+    /// Sessions of this agent.
+    pub sessions: usize,
+    /// Facts summed over this agent's tasks (counts only).
+    pub interventions: InterventionSummary,
+}
+
+/// A session whose stored final message mentions tests or builds while no
+/// test-like command with an `ok` or `completed` result was recorded
+/// (issue #89). A restatement of two recorded facts, never a verdict
+/// (ADR-0005): a missing check is not a failure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClaimTension {
+    /// `aw:v1:` reference of the session.
+    pub session_ref: Option<String>,
+    /// Session id.
+    pub session_id: String,
+    /// Session agent.
+    pub agent: Option<AgentIdentity>,
+    /// Task (checkout) the session is grouped under.
+    pub task_path: String,
+    /// Which word cues the message carries: `tests`, `builds`.
+    pub mentions: Vec<&'static str>,
+    /// Reference of the root `Stop` that carried the final message.
+    pub final_message_ref: Option<String>,
+    /// Test-like commands recorded in the session, by kind and status.
+    pub test_activity: TestActivity,
+    /// The restatement as rendered in markdown.
+    pub restatement: String,
+}
+
+/// Claim tension list with its denominators (issue #89).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ClaimTensionReport {
+    /// Included sessions (the denominator).
+    pub sessions: usize,
+    /// Sessions with a stored final message (the only ones that can be listed).
+    pub final_message_stored: usize,
+    /// Sessions whose final message the minimal capture profile omitted:
+    /// what it said is unknown, so they are never listed.
+    pub final_message_omitted_by_capture: usize,
+    /// Sessions with no recorded final message.
+    pub final_message_not_recorded: usize,
+    /// References of the sessions whose final message was omitted.
+    pub omitted_session_refs: Vec<String>,
+    /// Listed sessions, by start time.
+    pub entries: Vec<ClaimTension>,
 }
 
 /// Window-level totals across all included sessions.
@@ -507,6 +578,8 @@ pub struct OverallTotals {
     pub per_model: Vec<ModelTokenTotals>,
     /// Distinct models observed with usage, sorted.
     pub models_used: Vec<String>,
+    /// Intervention and wait facts across all included sessions (counts only).
+    pub interventions: InterventionSummary,
 }
 
 /// Honesty surfaces: the states a naive reader might otherwise miss.
@@ -558,6 +631,10 @@ pub struct DigestReport {
     pub projects: Vec<ProjectDigest>,
     /// Repository → task grouping (issue #88), most-active first, unknown last.
     pub repositories: Vec<RepositoryDigest>,
+    /// Intervention and wait facts per agent (issue #89), most sessions first.
+    pub agents: Vec<AgentDigest>,
+    /// Final-message tension list (issue #89).
+    pub claim_tensions: ClaimTensionReport,
     /// Window-level totals.
     pub totals: OverallTotals,
     /// Honesty surfaces.
@@ -767,10 +844,7 @@ pub fn build_digest_grouped(
     repos: &BTreeMap<String, RepoResolution>,
 ) -> DigestReport {
     let DigestWindow {
-        now_ms,
-        since_ms,
-        mode,
-        zone,
+        now_ms, since_ms, ..
     } = *window;
     let mut tasks: BTreeMap<(ProjectKey, String, String), TaskAcc> = BTreeMap::new();
     let mut projects: BTreeMap<(ProjectKey, String), ProjectAcc> = BTreeMap::new();
@@ -782,6 +856,8 @@ pub fn build_digest_grouped(
         multi_cwd_sessions: 0,
         corrupt_lines: 0,
     };
+    let mut tensions = ClaimTensionReport::default();
+    let mut tension_order: Vec<(Option<i64>, ClaimTension)> = Vec::new();
 
     for input in inputs {
         if !is_included(input.start_ms, since_ms) {
@@ -830,42 +906,165 @@ pub fn build_digest_grouped(
             .entry((repo_key, task_path.clone(), agent_label(&metrics.agent)))
             .or_insert_with(|| TaskAcc::new(resolution.as_ref(), &task_path, metrics.agent))
             .acc
-            .add(&metrics);
+            .add(&metrics, now_ms);
 
         projects
             .entry((key, agent_label(&metrics.agent)))
             .or_insert_with(|| {
                 ProjectAcc::new(&metrics.project_name, &metrics.project_key, metrics.agent)
             })
-            .add(&metrics);
+            .add(&metrics, now_ms);
+
+        if let Some(tension) = observe_tension(&mut tensions, input, &task_path) {
+            tension_order.push((input.start_ms, tension));
+        }
     }
 
     let mut project_digests: Vec<ProjectDigest> =
         projects.into_values().map(ProjectAcc::finalize).collect();
     sort_projects(&mut project_digests);
+    for project in &mut project_digests {
+        project.interventions = project.interventions.without_refs();
+    }
     let repositories = group_repositories(tasks);
+    let agents = group_agents(&repositories);
 
     let mut totals = overall_totals(&project_digests, &global_files, global_models);
     totals.repositories = repositories.len();
     totals.tasks = repositories.iter().map(|r| r.tasks.len()).sum();
 
+    tension_order.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.session_id.cmp(&b.1.session_id))
+    });
+    tensions.entries = tension_order.into_iter().map(|(_, t)| t).collect();
+
+    DigestReport {
+        window: window_descriptor(window),
+        projects: project_digests,
+        repositories,
+        agents,
+        claim_tensions: tensions,
+        totals,
+        honesty,
+    }
+}
+
+/// The [`WindowDescriptor`] of a resolved window: kind, both bounds and the
+/// zone, with local bounds when the zone is not UTC. Shared with
+/// `digest --task` so both state the window the same way.
+pub fn window_descriptor(window: &DigestWindow<'_>) -> WindowDescriptor {
+    let DigestWindow {
+        now_ms,
+        since_ms,
+        mode,
+        zone,
+    } = *window;
     let local = (!zone.is_utc()).then(|| LocalBounds {
         since: since_ms.map(|ms| zone.format(ms)),
         now: zone.format(now_ms),
     });
-    DigestReport {
-        window: WindowDescriptor {
-            kind: mode.kind(),
-            since_ms,
-            now_ms,
-            time_zone: zone.label().to_string(),
-            local,
-        },
-        projects: project_digests,
-        repositories,
-        totals,
-        honesty,
+    WindowDescriptor {
+        kind: mode.kind(),
+        since_ms,
+        now_ms,
+        time_zone: zone.label().to_string(),
+        local,
     }
+}
+
+/// Count one included session's final-message state, and return its tension
+/// entry when its stored final message mentions tests or builds while no
+/// test-like command with an `ok` or `completed` result was recorded.
+fn observe_tension(
+    report: &mut ClaimTensionReport,
+    input: &DigestSession,
+    task_path: &str,
+) -> Option<ClaimTension> {
+    report.sessions += 1;
+    let facts = &input.metrics.final_message;
+    match facts.state {
+        FinalMessageState::NotRecorded => {
+            report.final_message_not_recorded += 1;
+            return None;
+        }
+        FinalMessageState::OmittedByCapture => {
+            report.final_message_omitted_by_capture += 1;
+            report
+                .omitted_session_refs
+                .extend(session_ref(&input.session_id));
+            return None;
+        }
+        FinalMessageState::Stored => report.final_message_stored += 1,
+    }
+    let activity = input.metrics.test_activity;
+    let mentions: Vec<&'static str> = [
+        (facts.mentions_tests, "tests"),
+        (facts.mentions_builds, "builds"),
+    ]
+    .into_iter()
+    .filter_map(|(hit, word)| hit.then_some(word))
+    .collect();
+    if mentions.is_empty() || activity.ok + activity.completed > 0 {
+        return None;
+    }
+    Some(ClaimTension {
+        session_ref: session_ref(&input.session_id),
+        session_id: input.session_id.clone(),
+        agent: input.metrics.agent,
+        task_path: task_path.to_string(),
+        restatement: tension_restatement(&mentions, &activity),
+        mentions,
+        final_message_ref: event_ref(&input.session_id, facts.stop_raw_ref.as_deref()),
+        test_activity: activity,
+    })
+}
+
+/// The ADR-0005 restatement: what the message literally contains and what the
+/// record literally contains. Never a verdict.
+pub fn tension_restatement(mentions: &[&str], activity: &TestActivity) -> String {
+    let recorded = if activity.total() == 0 {
+        "No test-like command was recorded in this session.".to_string()
+    } else {
+        format!(
+            "Recorded test-like commands: {} — {} failed, {} interrupted, {} no-result; none has \
+             an `ok` or `completed` result.",
+            activity.total(),
+            activity.failed,
+            activity.interrupted,
+            activity.no_result
+        )
+    };
+    format!(
+        "The final message mentions {}. {recorded}",
+        mentions.join(" and ")
+    )
+}
+
+/// Sum task facts per agent label. Each task belongs to exactly one agent, so
+/// every session is counted once.
+fn group_agents(repositories: &[RepositoryDigest]) -> Vec<AgentDigest> {
+    let mut agents: BTreeMap<String, AgentDigest> = BTreeMap::new();
+    for task in repositories.iter().flat_map(|r| &r.tasks) {
+        let label = agent_label(&task.ledger.agent);
+        let entry = agents.entry(label.clone()).or_insert_with(|| AgentDigest {
+            agent: task.ledger.agent,
+            label,
+            sessions: 0,
+            interventions: InterventionSummary::default(),
+        });
+        entry.sessions += task.ledger.sessions;
+        entry
+            .interventions
+            .merge(&task.ledger.interventions.without_refs());
+    }
+    let mut out: Vec<AgentDigest> = agents.into_values().collect();
+    out.sort_by(|a, b| {
+        b.sessions
+            .cmp(&a.sessions)
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    out
 }
 
 /// One task's running accumulation plus how its repository was resolved.
@@ -915,10 +1114,13 @@ fn group_repositories(
             path: task.repo_path.clone(),
             is_unknown,
             sessions: 0,
+            interventions: InterventionSummary::default(),
             tasks: Vec::new(),
         });
         let ledger = task.acc.finalize();
         repo.sessions += ledger.sessions;
+        repo.interventions
+            .merge(&ledger.interventions.without_refs());
         repo.tasks.push(TaskDigest {
             basis: task.basis,
             inferred_as_of_now: task.inferred_as_of_now,
@@ -985,6 +1187,13 @@ pub struct EventMetrics {
     pub flags: FlagCounts,
     /// Test/build/lint command activity.
     pub test_activity: TestActivity,
+    /// Intervention and wait facts (issue #89). `default` so an older
+    /// sidecar still parses and is then rebuilt for its version.
+    #[serde(default)]
+    pub interventions: SessionInterventions,
+    /// Final-message state and word cues, never the text (issue #89).
+    #[serde(default)]
+    pub final_message: FinalMessageFacts,
 }
 
 /// Per-session metrics as the aggregator consumes them: event metrics plus usage.
@@ -1001,6 +1210,7 @@ struct SessionMetrics {
     files: Vec<String>,
     flags: FlagCounts,
     test_activity: TestActivity,
+    interventions: SessionInterventions,
     per_model: Vec<ModelUsage>,
     /// The sidecar's `token_semantics` (absent = Anthropic Messages).
     token_semantics: Option<String>,
@@ -1053,6 +1263,7 @@ fn session_metrics(input: &DigestSession) -> SessionMetrics {
         files: m.files,
         flags: m.flags,
         test_activity: m.test_activity,
+        interventions: m.interventions,
         per_model,
         token_semantics,
         usage_unavailable,
@@ -1140,6 +1351,8 @@ pub fn event_metrics(events: &[AgentEvent]) -> EventMetrics {
         files,
         flags,
         test_activity,
+        interventions: interventions::session_interventions(events),
+        final_message: final_message_facts(events),
     }
 }
 
@@ -1160,6 +1373,7 @@ struct ProjectAcc {
     per_model: BTreeMap<ModelKey, ModelTokenTotals>,
     usage_unavailable: usize,
     multi_cwd: usize,
+    interventions: InterventionSummary,
 }
 
 impl ProjectAcc {
@@ -1180,10 +1394,13 @@ impl ProjectAcc {
             per_model: BTreeMap::new(),
             usage_unavailable: 0,
             multi_cwd: 0,
+            interventions: InterventionSummary::default(),
         }
     }
 
-    fn add(&mut self, metrics: &SessionMetrics) {
+    fn add(&mut self, metrics: &SessionMetrics, now_ms: i64) {
+        self.interventions
+            .add_session(&metrics.interventions, now_ms);
         self.sessions += 1;
         self.duration_ms = self.duration_ms.saturating_add(metrics.duration_ms);
         self.prompts += metrics.prompts;
@@ -1236,6 +1453,7 @@ impl ProjectAcc {
             models_used,
             sessions_usage_unavailable: self.usage_unavailable,
             multi_cwd_sessions: self.multi_cwd,
+            interventions: self.interventions,
         }
     }
 }
@@ -1280,8 +1498,12 @@ fn overall_totals(
         test_activity: TestActivity::default(),
         models_used: distinct_models(&global_per_model),
         per_model: global_per_model,
+        interventions: InterventionSummary::default(),
     };
     for project in projects {
+        totals
+            .interventions
+            .merge(&project.interventions.without_refs());
         totals.sessions += project.sessions;
         totals.duration_ms = totals.duration_ms.saturating_add(project.duration_ms);
         totals.prompts += project.prompts;
@@ -1344,13 +1566,15 @@ pub fn to_markdown(report: &DigestReport) -> String {
 
     render_totals(&mut out, &report.totals);
     render_repositories(&mut out, &report.repositories);
+    render_agents(&mut out, &report.agents);
+    render_tensions(&mut out, &report.claim_tensions);
     render_honesty(&mut out, &report.honesty);
     render_scope(&mut out, &report.window);
     out
 }
 
 /// The explicit window sentence, e.g. `UTC today, <since> to <now>`.
-fn window_sentence(window: &WindowDescriptor) -> String {
+pub(crate) fn window_sentence(window: &WindowDescriptor) -> String {
     if let Some(local) = &window.local {
         return local_window_sentence(window, local);
     }
@@ -1422,6 +1646,81 @@ fn render_totals(out: &mut String, totals: &OverallTotals) {
     );
     push_line(out, "- Token totals from available usage sidecars:");
     render_model_totals(out, &totals.per_model);
+    render_interventions(out, &totals.interventions);
+    push_line(out, "");
+}
+
+/// The intervention and wait lines of one summary, as a nested list.
+fn render_interventions(out: &mut String, summary: &InterventionSummary) {
+    push_line(out, "- Interventions and waits:");
+    for line in interventions::markdown_lines(summary) {
+        push_line(out, &format!("  - {line}"));
+    }
+}
+
+fn render_agents(out: &mut String, agents: &[AgentDigest]) {
+    if agents.is_empty() {
+        return;
+    }
+    push_line(out, "## Agents");
+    push_line(out, "");
+    for agent in agents {
+        push_line(
+            out,
+            &format!("### {} — {} session(s)", agent.label, agent.sessions),
+        );
+        push_line(out, "");
+        render_interventions(out, &agent.interventions);
+        push_line(out, "");
+    }
+}
+
+fn render_tensions(out: &mut String, report: &ClaimTensionReport) {
+    push_line(out, "## Final message vs recorded checks");
+    push_line(out, "");
+    push_line(
+        out,
+        "_Sessions whose stored final message mentions tests or builds while no test-like \
+         command with an `ok` or `completed` result was recorded. Each line restates the \
+         message and the record; it is not a verdict, and a missing check is not a failure._",
+    );
+    push_line(out, "");
+    push_line(
+        out,
+        &format!(
+            "- Final messages: {} stored, {} omitted by the minimal capture profile, {} not \
+             recorded (of {} session(s))",
+            report.final_message_stored,
+            report.final_message_omitted_by_capture,
+            report.final_message_not_recorded,
+            report.sessions
+        ),
+    );
+    if report.final_message_omitted_by_capture > 0 {
+        push_line(
+            out,
+            &format!(
+                "- {} session(s) cannot be listed: their final message was not stored \
+                 (minimal capture profile).",
+                report.final_message_omitted_by_capture
+            ),
+        );
+    }
+    if report.entries.is_empty() {
+        push_line(out, "- _No stored final message in this window matches._");
+    }
+    for entry in &report.entries {
+        push_line(
+            out,
+            &format!(
+                "- `{}` (task `{}`, agent {}): {}",
+                entry.session_id,
+                repo::display_name(&entry.task_path),
+                agent_label(&entry.agent),
+                entry.restatement
+            ),
+        );
+    }
     push_line(out, "");
 }
 
@@ -1441,6 +1740,8 @@ fn render_repositories(out: &mut String, repositories: &[RepositoryDigest]) {
                 repository.name, repository.path, repository.sessions
             ),
         );
+        push_line(out, "");
+        render_interventions(out, &repository.interventions);
         push_line(out, "");
         for task in &repository.tasks {
             render_task(out, task);
@@ -1518,6 +1819,7 @@ fn render_ledger(out: &mut String, project: &ProjectDigest) {
             project.multi_cwd_sessions
         ),
     );
+    render_interventions(out, &project.interventions);
     push_line(out, "");
 }
 
@@ -1685,6 +1987,15 @@ fn render_scope(out: &mut String, window: &WindowDescriptor) {
          work; branches are not used because hooks do not record them. Rules \
          marked inferred (as of now) read the filesystem today, and a moved or \
          removed checkout may group differently than it did when recorded.",
+    );
+    for line in interventions::scope_lines() {
+        push_line(out, &format!("- {line}"));
+    }
+    push_line(
+        out,
+        "- The final-message list matches words starting with `test`, `build` or `compil` (and \
+         `built`) in the stored message, best effort; per-task references and the list's \
+         `aw:v1:` references are in `--json`.",
     );
     if window.local.is_some() {
         push_line(

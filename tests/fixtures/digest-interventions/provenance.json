@@ -1,0 +1,10 @@
+{
+  "scenario": "digest-interventions",
+  "provenance": "synthetic",
+  "description": "Hand-written digest scenario (issue #89): a Claude Code run with an answered question, a permission wait, an interrupted test command, a second prompt, a worker's unanswered question, a recorded git push and gh pr create, and a final message that mentions tests and builds; its declared retry with an automatic denial and an ok test; a Codex session with an interrupt and a permission request followed by silence; a minimal-capture session whose final message was not stored; and an input wait. Not recorded from live sessions.",
+  "contract_source": "https://code.claude.com/docs/en/hooks",
+  "sanitized_by": "Hand-authored with fixture placeholders; no real paths, ids or secrets.",
+  "session_count": 5,
+  "event_count": 41,
+  "notes": "Receive times are chosen to give known receive-time differences; they are not observed latencies. Whether a live AskUserQuestion fires PostToolUse after the answer, and whether Claude Code sends both a permission_prompt Notification and a PermissionRequest for one dialog, were not verified (#97). The worker question has no result on purpose."
+}
