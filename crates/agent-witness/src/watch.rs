@@ -113,6 +113,9 @@ async fn handle_connection(
             // Best-effort transcript supplement after the canonical hook is
             // durable; isolated so it never affects the ack or recording.
             crate::transcript::ingest_on_stop(receiver, &payload, clock, transcript_enabled);
+            // Digest summary sidecar (issue #87), after the transcript so it
+            // covers those events too; isolated like the transcript adapter.
+            crate::summary::refresh_on_stop(receiver.store(), &payload);
         }
         Err(e) => {
             eprintln!("agent-witness watch: ingest error: {e}");

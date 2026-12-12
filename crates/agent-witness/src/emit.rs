@@ -129,8 +129,9 @@ async fn forward(socket: &Path, payload: &str, expected_ack: u8) -> std::io::Res
 
 /// Write the payload directly to the store (no daemon). Uses the wall clock at
 /// the edge; the normalizer it drives stays clock-free. After the canonical hook
-/// record lands, best-effort transcript ingest runs (on `Stop` /
-/// `SessionEnd`); its failures are isolated and never fail this hook.
+/// record lands, best-effort transcript ingest and the digest summary refresh
+/// run (on `Stop` / `SessionEnd`); their failures are isolated and never fail
+/// this hook.
 fn fallback(
     sessions_root: &Path,
     payload: &str,
@@ -140,6 +141,8 @@ fn fallback(
     let mut receiver = Receiver::new(SessionStore::new(sessions_root));
     receiver.ingest_with_agent(payload, &SystemClock, agent)?;
     crate::transcript::ingest_on_stop(&mut receiver, payload, &SystemClock, transcript_enabled);
+    // Last, so the digest sidecar covers the transcript events just appended.
+    crate::summary::refresh_on_stop(receiver.store(), payload);
     Ok(())
 }
 

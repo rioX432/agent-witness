@@ -37,7 +37,7 @@ use agent_witness_core::{
     Source, StoreError,
 };
 use anyhow::{anyhow, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::claim::test_command_runs;
@@ -140,7 +140,7 @@ pub struct SessionInput {
 
 /// Destructive-class command-flag counts by matcher severity. These are pattern
 /// hits over recorded command text, NOT policy judgments or verdicts.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlagCounts {
     /// Number of `critical`-severity matcher hits.
     pub critical: usize,
@@ -153,7 +153,7 @@ pub struct FlagCounts {
 /// how many test-like commands were recorded and their observed status. Facts
 /// only — a `no_result` is an unpaired call, surfaced as *outcome not observed*,
 /// never as a failure.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestActivity {
     /// Recorded `test`-kind commands.
     pub test: usize,
@@ -430,6 +430,36 @@ pub fn collect_session_inputs(store: &SessionStore) -> Result<Vec<SessionInput>,
     Ok(inputs)
 }
 
+/// One session reduced to what the aggregator needs: its window start, its
+/// event-derived metrics (from a full read or a fresh `summary.json`, issue
+/// #87), its corrupt-line count, and its usage sidecar.
+#[derive(Debug, Clone)]
+pub struct DigestSession {
+    /// Session id.
+    pub session_id: String,
+    /// Window start: recorded `created_ts`, else the first event's `ts`.
+    pub start_ms: Option<i64>,
+    /// Corrupt/unreadable JSONL lines skipped while reading (honesty surface).
+    pub skipped_lines: usize,
+    /// Metrics derived purely from the session's events.
+    pub metrics: EventMetrics,
+    /// Per-session usage sidecar, or `None` when unavailable (never zero).
+    pub usage: Option<SessionUsage>,
+}
+
+impl DigestSession {
+    /// Reduce a fully read session.
+    pub fn from_input(input: &SessionInput) -> Self {
+        Self {
+            session_id: input.session_id.clone(),
+            start_ms: session_start_ms(input),
+            skipped_lines: input.skipped_lines,
+            metrics: event_metrics(&input.events),
+            usage: input.usage.clone(),
+        }
+    }
+}
+
 /// Build the digest from already-read session inputs. Pure: no I/O, no wall-clock.
 ///
 /// A session is INCLUDED iff its start (`created_ts`, else its first event's `ts`)
@@ -438,6 +468,19 @@ pub fn collect_session_inputs(store: &SessionStore) -> Result<Vec<SessionInput>,
 /// cannot be sliced to a sub-window, so partial-window attribution is refused.
 pub fn build_digest(
     inputs: &[SessionInput],
+    now_ms: i64,
+    since_ms: Option<i64>,
+    mode: WindowMode,
+) -> DigestReport {
+    let sessions: Vec<DigestSession> = inputs.iter().map(DigestSession::from_input).collect();
+    build_digest_from_sessions(&sessions, now_ms, since_ms, mode)
+}
+
+/// [`build_digest`] over already-reduced sessions. Pure: no I/O, no wall-clock.
+/// The summary-sidecar path (issue #87) and the full-read path both end here, so
+/// they cannot disagree on aggregation.
+pub fn build_digest_from_sessions(
+    inputs: &[DigestSession],
     now_ms: i64,
     since_ms: Option<i64>,
     mode: WindowMode,
@@ -453,7 +496,7 @@ pub fn build_digest(
     };
 
     for input in inputs {
-        if !is_included(session_start_ms(input), since_ms) {
+        if !is_included(input.start_ms, since_ms) {
             continue;
         }
         let metrics = session_metrics(input);
@@ -517,7 +560,40 @@ enum ProjectKey {
     Unknown,
 }
 
-/// Per-session metrics, all derived purely from the session's inputs.
+/// Per-session metrics derived purely from the session's events.
+///
+/// Persisted verbatim in the `summary.json` sidecar (issue #87); a change to how
+/// any field is derived must bump [`crate::summary::SUMMARY_VERSION`] so older
+/// sidecars are rebuilt instead of read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventMetrics {
+    /// Session agent identity, when the events carry one.
+    pub agent: Option<AgentIdentity>,
+    /// First observed cwd, or the unknown-project key.
+    pub project_key: String,
+    /// Display label of [`EventMetrics::project_key`].
+    pub project_name: String,
+    /// Whether no cwd was observed.
+    pub is_unknown: bool,
+    /// Whether more than one distinct cwd was observed.
+    pub multi_cwd: bool,
+    /// Last-minus-first event time, milliseconds.
+    pub duration_ms: i64,
+    /// Hook-sourced user prompts.
+    pub prompts: usize,
+    /// Tool calls.
+    pub tool_calls: usize,
+    /// Bash tool calls.
+    pub commands: usize,
+    /// Distinct `tool_input.file_path` values, first-seen order.
+    pub files: Vec<String>,
+    /// Destructive-class command-flag counts.
+    pub flags: FlagCounts,
+    /// Test/build/lint command activity.
+    pub test_activity: TestActivity,
+}
+
+/// Per-session metrics as the aggregator consumes them: event metrics plus usage.
 struct SessionMetrics {
     agent: Option<AgentIdentity>,
     project_key: String,
@@ -554,11 +630,39 @@ fn is_included(start_ms: Option<i64>, since_ms: Option<i64>) -> bool {
     }
 }
 
-/// Compute one session's metrics.
-fn session_metrics(input: &SessionInput) -> SessionMetrics {
+/// Combine a reduced session's event metrics with its usage sidecar.
+fn session_metrics(input: &DigestSession) -> SessionMetrics {
+    // A missing sidecar is "usage unavailable" (contributes zero, never recorded
+    // as zero tokens). A present sidecar with no parseable usage simply has an
+    // empty `per_model` — it is available, just empty.
+    let (per_model, usage_unavailable) = match &input.usage {
+        Some(usage) => (usage.per_model.clone(), false),
+        None => (Vec::new(), true),
+    };
+    let m = input.metrics.clone();
+    SessionMetrics {
+        agent: m.agent,
+        project_key: m.project_key,
+        project_name: m.project_name,
+        is_unknown: m.is_unknown,
+        multi_cwd: m.multi_cwd,
+        duration_ms: m.duration_ms,
+        prompts: m.prompts,
+        tool_calls: m.tool_calls,
+        commands: m.commands,
+        files: m.files,
+        flags: m.flags,
+        test_activity: m.test_activity,
+        per_model,
+        usage_unavailable,
+    }
+}
+
+/// Compute one session's event-derived metrics.
+pub fn event_metrics(events: &[AgentEvent]) -> EventMetrics {
     // Distinct cwds, in first-seen order; the first is the project attribution.
     let mut cwds: Vec<&str> = Vec::new();
-    for ev in &input.events {
+    for ev in events {
         if let Some(cwd) = ev.payload.get(FIELD_CWD).and_then(Value::as_str) {
             if !cwds.contains(&cwd) {
                 cwds.push(cwd);
@@ -575,7 +679,7 @@ fn session_metrics(input: &SessionInput) -> SessionMetrics {
     };
     let multi_cwd = cwds.len() > 1;
 
-    let duration_ms = match (input.events.first(), input.events.last()) {
+    let duration_ms = match (events.first(), events.last()) {
         (Some(first), Some(last)) => (last.ts - first.ts).max(0),
         _ => 0,
     };
@@ -585,7 +689,7 @@ fn session_metrics(input: &SessionInput) -> SessionMetrics {
     let mut commands = 0;
     let mut files: Vec<String> = Vec::new();
     let mut flags = FlagCounts::default();
-    for ev in &input.events {
+    for ev in events {
         match ev.kind {
             // Only HOOK-sourced prompts are user prompts. The transcript adapter
             // emits `Prompt` events (assistant prose) with `Source::Transcript`;
@@ -618,20 +722,12 @@ fn session_metrics(input: &SessionInput) -> SessionMetrics {
     // claim-vs-reality panel uses (issue #64). Status is the timeline-paired
     // outcome; `no-result` is never counted as a failure.
     let mut test_activity = TestActivity::default();
-    for run in test_command_runs(&input.events) {
+    for run in test_command_runs(events) {
         test_activity.record(run.kind, run.status);
     }
 
-    // A missing sidecar is "usage unavailable" (contributes zero, never recorded
-    // as zero tokens). A present sidecar with no parseable usage simply has an
-    // empty `per_model` — it is available, just empty.
-    let (per_model, usage_unavailable) = match &input.usage {
-        Some(usage) => (usage.per_model.clone(), false),
-        None => (Vec::new(), true),
-    };
-
-    SessionMetrics {
-        agent: session_agent(&input.events),
+    EventMetrics {
+        agent: session_agent(events),
         project_key,
         project_name,
         is_unknown,
@@ -643,8 +739,6 @@ fn session_metrics(input: &SessionInput) -> SessionMetrics {
         files,
         flags,
         test_activity,
-        per_model,
-        usage_unavailable,
     }
 }
 

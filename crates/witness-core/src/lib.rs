@@ -37,7 +37,8 @@ pub use selector::{
     collect_summaries, resolve, summarize, Resolution, SelectorError, SessionSummary,
 };
 pub use store::{
-    RawRead, RawRecord, SessionMeta, SessionRead, SessionStore, SessionWriter, StoreError,
+    FileFingerprint, RawRead, RawRecord, SessionMeta, SessionRead, SessionStore, SessionWriter,
+    SourceFingerprint, StoreError,
 };
 pub use transcript::{
     aggregate_transcript_usage, parse_transcript, ModelUsage, SessionUsage, TranscriptRead,

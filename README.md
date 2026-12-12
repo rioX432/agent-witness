@@ -265,6 +265,11 @@ per-model token totals. The window flags are mutually exclusive; the header
 states the exact bounds (e.g. `UTC today, 2026-07-11 00:00:00Z to 2026-07-11
 14:32:10Z`).
 
+To stay fast on large stores, `digest` keeps a derived `summary.json` per session
+and re-reads a session's `events.jsonl` only when that sidecar is missing, from
+another version, or no longer matches the log on disk; the first run on an older
+store rebuilds them. The output is the same either way.
+
 **Facts only — judgments live elsewhere (deliberately).** The digest reports
 counts, durations, and token totals and makes **no** claim about efficiency,
 model choice, or command safety. Command-flag counts are pattern-matcher hits,

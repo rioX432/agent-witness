@@ -28,7 +28,10 @@ flowchart TD
 
 The store keeps `events.jsonl` (one `AgentEvent` per line, schema v1) next to
 `raw.jsonl` (canonical hook input, verbatim except disclosed signal-field omissions),
-`meta.json`, and derived `usage.json` when available. This is local storage, not
+`meta.json`, and derived `usage.json` when available. A derived `summary.json`
+caches the per-session metrics `digest` needs; it is rebuilt from `events.jsonl`
+whenever its version or the source logs' fingerprint (length, mtime, tail hash)
+no longer match, so it is never authoritative (#87). This is local storage, not
 an independently protected or immutable audit ledger.
 
 Two properties are load-bearing:

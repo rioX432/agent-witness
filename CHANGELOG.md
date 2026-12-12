@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `digest` reads a per-session `summary.json` sidecar instead of re-reading every `events.jsonl`. The sidecar is written after `Stop` / `SessionEnd`, and by `digest` itself for any session it had to read in full, so older stores are rebuilt on the first run. It is used only when its version and the fingerprint of `events.jsonl` and `raw.jsonl` (length, mtime, hash of the last 4 KiB) match the files on disk; otherwise the session is read in full, so the digest output is unchanged. An unreadable sidecar is reported on stderr. On a synthetic 1,000-session, 1.4 GB store (4 vCPU Xeon 2.3 GHz, warm page cache), `digest --json` went from about 2.5 s to about 37 ms once sidecars existed; the first run took about 2.1 s. Reproduce with `cargo run --release -p agent-witness --example digest_bench`. Refreshing the sidecar adds a full read of the session to each `Stop` hook (+2.7 ms p50 on a 0.7 MB session in the same setup) (#87)
+
 ## [0.0.8] - 2026-10-09
 
 Re-run `agent-witness init` after upgrading so the new hooks are registered; for Codex, run `agent-witness init --codex`. Records written before that show `completed (exit unknown)` instead of `ok`.

@@ -34,6 +34,20 @@ const USAGE_FILE: &str = "usage.json";
 /// Temporary sibling of [`USAGE_FILE`]; written then renamed so a reader never
 /// observes a torn file.
 const USAGE_TMP_FILE: &str = "usage.json.tmp";
+/// File name for the per-session digest summary sidecar (issue #87). Derived,
+/// rebuildable data owned by the CLI; core only stores and fingerprints it.
+const SUMMARY_FILE: &str = "summary.json";
+/// Prefix of the temporary sibling of [`SUMMARY_FILE`]. The writer's process id
+/// is appended so a daemon and a fallback `emit` never share a temp file.
+const SUMMARY_TMP_PREFIX: &str = "summary.json.tmp.";
+/// Bytes hashed from the end of each source log by [`SessionStore::source_fingerprint`].
+/// Append-only logs change their tail on every append; hashing a bounded tail
+/// keeps the fingerprint O(1) in session size.
+const FINGERPRINT_TAIL_BYTES: u64 = 4_096;
+/// FNV-1a 64-bit offset basis (stable across Rust versions, unlike `DefaultHasher`).
+const FNV1A_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+/// FNV-1a 64-bit prime.
+const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// Errors from the session store.
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +132,36 @@ pub struct RawRead {
     pub records: Vec<RawRecord>,
     /// Number of non-empty lines that failed to parse and were skipped.
     pub skipped_lines: usize,
+}
+
+/// Cheap identity of one source log file, used to decide whether a derived
+/// sidecar was computed from exactly the bytes that are on disk now.
+///
+/// Length, modification time, and a hash of the final
+/// [`FINGERPRINT_TAIL_BYTES`] are all compared: an append changes length and
+/// tail, and a same-length rewrite would also have to reproduce the tail and
+/// the mtime to be mistaken for the original. mtime is never trusted alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileFingerprint {
+    /// Whether the file existed when fingerprinted.
+    pub exists: bool,
+    /// File length in bytes (0 when absent).
+    pub len: u64,
+    /// Modification time as Unix epoch nanoseconds, when the platform reports it.
+    pub modified_unix_ns: Option<i64>,
+    /// FNV-1a 64 hash of the file's final bytes (0 when absent or empty).
+    pub tail_fnv1a: u64,
+}
+
+/// Fingerprint of every source log a session read depends on: `events.jsonl`
+/// and `raw.jsonl` ([`SessionStore::read`] consults the raw log to fill missing
+/// agent identities, so both feed derived metrics).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceFingerprint {
+    /// Fingerprint of `events.jsonl`.
+    pub events: FileFingerprint,
+    /// Fingerprint of `raw.jsonl`.
+    pub raw: FileFingerprint,
 }
 
 /// A store rooted at a sessions directory. Cheap to clone; holds no handles.
@@ -319,6 +363,95 @@ impl SessionStore {
         };
         Ok(serde_json::from_slice(&bytes).ok())
     }
+
+    /// Fingerprint a session's source logs without reading them in full.
+    ///
+    /// A missing log fingerprints as `exists: false`, so a summary written for a
+    /// session whose log later appears is never mistaken for current.
+    pub fn source_fingerprint(&self, session_id: &str) -> Result<SourceFingerprint, StoreError> {
+        validate_session_id(session_id)?;
+        let dir = self.session_dir(session_id);
+        Ok(SourceFingerprint {
+            events: fingerprint_file(&dir.join(EVENTS_FILE))?,
+            raw: fingerprint_file(&dir.join(RAW_FILE))?,
+        })
+    }
+
+    /// Atomically write (overwrite) a session's `summary.json` sidecar.
+    ///
+    /// The bytes are opaque to core: the CLI owns the summary schema and its
+    /// validation. Written to a process-unique temp sibling and renamed into
+    /// place, so a concurrent reader never sees a torn file and two writers never
+    /// clobber each other's temp file. Unlike [`SessionStore::write_usage`] this
+    /// never creates the session directory: a summary without a session is
+    /// meaningless.
+    pub fn write_summary_bytes(&self, session_id: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        validate_session_id(session_id)?;
+        let dir = self.session_dir(session_id);
+        let tmp_path = dir.join(format!("{SUMMARY_TMP_PREFIX}{}", std::process::id()));
+        let final_path = dir.join(SUMMARY_FILE);
+        fs::write(&tmp_path, bytes).map_err(|e| StoreError::io(&tmp_path, e))?;
+        if let Err(e) = fs::rename(&tmp_path, &final_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(StoreError::io(&final_path, e));
+        }
+        Ok(())
+    }
+
+    /// Read a session's `summary.json` sidecar bytes; `Ok(None)` when absent.
+    pub fn read_summary_bytes(&self, session_id: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        validate_session_id(session_id)?;
+        let path = self.session_dir(session_id).join(SUMMARY_FILE);
+        match fs::read(&path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(StoreError::io(&path, e)),
+        }
+    }
+}
+
+/// Fingerprint one file: length, mtime, and an FNV-1a hash of its tail.
+fn fingerprint_file(path: &Path) -> Result<FileFingerprint, StoreError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(FileFingerprint {
+                exists: false,
+                len: 0,
+                modified_unix_ns: None,
+                tail_fnv1a: 0,
+            })
+        }
+        Err(e) => return Err(StoreError::io(path, e)),
+    };
+    let metadata = file.metadata().map_err(|e| StoreError::io(path, e))?;
+    let len = metadata.len();
+    let modified_unix_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_nanos()).ok());
+    let tail_len = len.min(FINGERPRINT_TAIL_BYTES);
+    let mut tail = Vec::with_capacity(usize::try_from(tail_len).unwrap_or(0));
+    file.seek(SeekFrom::Start(len - tail_len))
+        .map_err(|e| StoreError::io(path, e))?;
+    file.take(tail_len)
+        .read_to_end(&mut tail)
+        .map_err(|e| StoreError::io(path, e))?;
+    Ok(FileFingerprint {
+        exists: true,
+        len,
+        modified_unix_ns,
+        tail_fnv1a: fnv1a64(&tail),
+    })
+}
+
+/// FNV-1a 64-bit hash. Deterministic across platforms and toolchains.
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(FNV1A_OFFSET, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(FNV1A_PRIME)
+    })
 }
 
 /// Whether `session_id` is a safe single path component (public form of the
@@ -796,5 +929,96 @@ mod tests {
         assert_eq!(old_reader.v, SCHEMA_VERSION);
         assert_eq!(old_reader.session_id, "codex");
         assert_eq!(old_reader.created_ts, CREATED_TS);
+    }
+
+    #[test]
+    fn fingerprint_of_absent_session_marks_both_logs_missing() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+
+        let fp = store.source_fingerprint("never-written").unwrap();
+
+        assert!(!fp.events.exists);
+        assert!(!fp.raw.exists);
+        assert_eq!(fp.events.len, 0);
+    }
+
+    #[test]
+    fn fingerprint_is_stable_without_writes_and_changes_on_append() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        let mut writer = store.open("sess-fp", CREATED_TS).unwrap();
+        writer
+            .append(&event("sess-fp", CREATED_TS, EventKind::ToolCall))
+            .unwrap();
+
+        let first = store.source_fingerprint("sess-fp").unwrap();
+        let again = store.source_fingerprint("sess-fp").unwrap();
+        writer
+            .append(&event("sess-fp", CREATED_TS + 1, EventKind::ToolCall))
+            .unwrap();
+        let after = store.source_fingerprint("sess-fp").unwrap();
+
+        assert!(first.events.exists);
+        assert_eq!(first, again);
+        assert_ne!(first.events.len, after.events.len);
+        assert_ne!(first.events.tail_fnv1a, after.events.tail_fnv1a);
+    }
+
+    #[test]
+    fn fingerprint_detects_same_length_rewrite_by_tail_hash() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        store.open("sess-rw", CREATED_TS).unwrap();
+        let path = tmp.path().join("sess-rw").join(EVENTS_FILE);
+        fs::write(&path, "aaaa\n").unwrap();
+        let before = store.source_fingerprint("sess-rw").unwrap();
+
+        fs::write(&path, "bbbb\n").unwrap();
+        let after = store.source_fingerprint("sess-rw").unwrap();
+
+        assert_eq!(before.events.len, after.events.len);
+        assert_ne!(before.events.tail_fnv1a, after.events.tail_fnv1a);
+    }
+
+    #[test]
+    fn summary_bytes_round_trip_and_leave_no_temp_file() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        store.open("sess-sum", CREATED_TS).unwrap();
+
+        assert_eq!(store.read_summary_bytes("sess-sum").unwrap(), None);
+        store.write_summary_bytes("sess-sum", b"{\"v\":1}").unwrap();
+        store.write_summary_bytes("sess-sum", b"{\"v\":2}").unwrap();
+
+        assert_eq!(
+            store.read_summary_bytes("sess-sum").unwrap().as_deref(),
+            Some(&b"{\"v\":2}"[..])
+        );
+        let leftovers: Vec<_> = fs::read_dir(tmp.path().join("sess-sum"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(SUMMARY_TMP_PREFIX)
+            })
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn summary_bytes_reject_unsafe_session_ids() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+
+        assert!(matches!(
+            store.write_summary_bytes("../escape", b"{}"),
+            Err(StoreError::InvalidSessionId(_))
+        ));
+        assert!(matches!(
+            store.source_fingerprint("a/b"),
+            Err(StoreError::InvalidSessionId(_))
+        ));
     }
 }
