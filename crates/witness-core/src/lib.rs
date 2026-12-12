@@ -2,7 +2,9 @@
 //!
 //! - [`event`]: the normalized [`AgentEvent`] record (one JSONL line each).
 //! - [`store`]: append-only per-session JSONL store.
+//! - [`capture`]: capture profiles (`full` / `minimal`) and the metadata allowlist.
 //! - [`clock`]: injectable time source (no wall-clock in pure paths).
+//! - [`retention`]: store accounting and deliberate, crash-safe session removal.
 //! - [`hooks`]: pure normalizer from Claude Code hook payloads to [`AgentEvent`].
 //! - [`liveness`]: pure "is this session still running?" rule (shared by
 //!   selector `@live`, `ls --live`, and `top`).
@@ -14,15 +16,18 @@
 //! See CLAUDE.md and `docs/adr/` for the design; ADR-0001 makes hooks the
 //! canonical source and ADR-0002 governs attribution honesty.
 
+pub mod capture;
 pub mod clock;
 pub mod event;
 pub mod hooks;
 pub mod liveness;
 pub mod receiver;
+pub mod retention;
 pub mod selector;
 pub mod store;
 pub mod transcript;
 
+pub use capture::{CaptureProfile, CAPTURE_MINIMAL_V1};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use event::{
     effective_agent, infer_agent_from_transcript, session_agent, AgentBasis, AgentEvent,

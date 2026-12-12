@@ -143,6 +143,37 @@ A best-effort transcript adapter fills in what hooks never surface (assistant
 prose between tool calls) as `observed`-attribution events — disable with
 `--no-transcript` for a hooks-only canonical record. Details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## Privacy, disk usage and sharing
+
+```bash
+agent-witness capture                  # show the effective capture profile
+agent-witness capture minimal          # opt in: store allowlisted metadata only
+agent-witness prune                    # disk usage (raw / events / sidecars)
+agent-witness prune --older-than 30d   # dry run: what would be deleted, bytes reclaimed
+agent-witness prune --older-than 30d --yes   # actually delete
+agent-witness export @last > s.json    # content-minimized JSON; --full opts in to everything
+```
+
+- **Capture profiles.** `full` (the default, unchanged behavior) stores hook
+  payloads as received. `minimal` keeps only an allowlist of metadata (event
+  kind, ids, tool name, cwd, file paths a tool names, timing and status flags)
+  and omits prompts, other tool input, tool output, error text, final messages
+  and transcript prose; every record says it was minimized and names what was
+  omitted. `AGENT_WITNESS_CAPTURE=full|minimal` overrides the setting. With
+  `minimal`, flags, test detection and the claim panel have no command text or
+  final message to work with, and reports say so.
+- **Permissions.** New store directories and files are owner-only (`0700` /
+  `0600`) on Unix. Files from before this change keep their mode; tighten them
+  with `chmod -R go-rwx ~/.agent-witness` if you want.
+- **Retention.** Nothing is deleted automatically. `prune` never deletes a
+  session that looks active and only deletes with `--yes`.
+- **Sharing.** `export` writes to stdout and uploads nothing. `report` of a
+  `full` session still shows commands, prompts and the final message.
+
+Minimization is an allowlist, not a secret scanner, and not a guarantee: kept
+paths can still be sensitive, and anything running as your user can read or
+change the store. Threat model and defaults: [ADR-0007](docs/adr/0007-capture-profiles-retention-export.md).
+
 ## Flagged commands
 
 `report` surfaces a **Flagged commands** section for recorded shell commands

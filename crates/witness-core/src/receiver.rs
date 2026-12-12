@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+use crate::capture::{self, CaptureProfile};
 use crate::clock::Clock;
 use crate::event::{EventKind, Source};
 use crate::hooks::{self, NormalizeError, UNKNOWN_SESSION};
@@ -62,11 +63,35 @@ pub struct TranscriptIngested {
 
 /// Ingests hook payloads into a [`SessionStore`], assigning monotonic
 /// `raw_ref`s per session. Cheap to construct; keeps an in-memory per-session
-/// sequence seeded lazily from what is already on disk.
+/// sequence seeded lazily from what is already on disk, and re-seeded whenever
+/// the raw log changed since this receiver's own last append.
 #[derive(Debug)]
 pub struct Receiver {
     store: SessionStore,
-    next_seq: HashMap<String, u64>,
+    next_seq: HashMap<String, SeqCache>,
+    profile: CaptureProfile,
+}
+
+/// Cached sequence state for one session, valid only while the raw log still
+/// has the length this receiver left it at.
+#[derive(Debug, Clone, Copy)]
+struct SeqCache {
+    /// Next unused `raw-N` sequence.
+    next: u64,
+    /// Byte length of `raw.jsonl` right after this receiver's last append.
+    raw_len: u64,
+}
+
+/// The source record retained for one payload under a capture profile.
+struct Retained {
+    /// What is written to `RawRecord::raw`.
+    raw: String,
+    /// Field names omitted from `raw`, sorted (empty when verbatim).
+    omitted_fields: Vec<String>,
+    /// Versioned profile marker when the payload was minimized.
+    capture: Option<&'static str>,
+    /// The payload was not a JSON object and was dropped whole.
+    dropped_whole: bool,
 }
 
 /// What to do with a payload once its session and validity are decided.
@@ -81,12 +106,29 @@ enum Prepared {
 }
 
 impl Receiver {
-    /// Create a receiver over `store`.
+    /// Create a receiver over `store` using the default (`full`) capture profile.
     pub fn new(store: SessionStore) -> Self {
+        Self::with_capture_profile(store, CaptureProfile::default())
+    }
+
+    /// Create a receiver that persists payloads under `profile` (issue #98).
+    pub fn with_capture_profile(store: SessionStore, profile: CaptureProfile) -> Self {
         Self {
             store,
             next_seq: HashMap::new(),
+            profile,
         }
+    }
+
+    /// Change the capture profile for subsequent ingests (a long-lived daemon
+    /// re-resolves its configuration per payload).
+    pub fn set_capture_profile(&mut self, profile: CaptureProfile) {
+        self.profile = profile;
+    }
+
+    /// The capture profile applied to subsequent ingests.
+    pub fn capture_profile(&self) -> CaptureProfile {
+        self.profile
     }
 
     /// Borrow the underlying store (e.g. for reading back what was written).
@@ -114,15 +156,15 @@ impl Receiver {
         agent: Option<crate::AgentIdentity>,
     ) -> Result<Ingested, IngestError> {
         let ts = clock.now_ms();
-        let mut value = serde_json::from_str::<serde_json::Value>(raw_payload).ok();
-        let omitted_fields = value.as_mut().map(hooks::redact_signal).unwrap_or_default();
-        let retained_raw = match value {
-            Some(value) if !omitted_fields.is_empty() => {
-                serde_json::to_string(&value).map_err(crate::store::StoreError::from)?
-            }
-            _ => raw_payload.to_string(),
+        let retained = retain_source(raw_payload, self.profile)?;
+        // Classify the retained bytes so normalization never sees omitted
+        // content. A payload dropped whole is classified from the original so
+        // its error reason stays accurate (the reason carries no payload text).
+        let prepared = if retained.dropped_whole {
+            prepare(raw_payload)
+        } else {
+            prepare(&retained.raw)
         };
-        let prepared = prepare(&retained_raw);
 
         let session = match &prepared {
             Prepared::Normalize { session, .. } | Prepared::Error { session, .. } => {
@@ -130,7 +172,7 @@ impl Receiver {
             }
         };
 
-        let seq = self.next_seq(&session)?;
+        let (seq, len_before) = self.next_seq(&session)?;
         let raw_ref = format!("{RAW_REF_PREFIX}{seq}");
 
         let mut event = match prepared {
@@ -146,18 +188,34 @@ impl Receiver {
         };
 
         event.agent = event.agent.or(agent);
+        if let Some(marker) = retained.capture {
+            // The normalized event names what its source record lost, so no
+            // reader mistakes an absent field for one the hook never sent.
+            let mut omitted = capture::minimize_event(&mut event, marker);
+            omitted.extend(retained.omitted_fields.iter().cloned());
+            omitted.sort();
+            omitted.dedup();
+            if let Some(map) = event.payload.as_object_mut() {
+                map.insert(
+                    capture::FIELD_CAPTURE.to_string(),
+                    capture::capture_marker(marker, &omitted),
+                );
+            }
+        }
 
         let raw_record = RawRecord {
             v: crate::event::SCHEMA_VERSION,
             ts,
             session: session.clone(),
             raw_ref: raw_ref.clone(),
-            raw: retained_raw,
-            omitted_fields,
+            raw: retained.raw,
+            omitted_fields: retained.omitted_fields,
+            capture: retained.capture.map(str::to_owned),
         };
 
         let mut writer = self.store.open_with_agent(&session, ts, event.agent)?;
-        writer.append_raw(&raw_record)?;
+        let appended = writer.append_raw(&raw_record)?;
+        self.remember_raw_len(&session, seq, len_before, appended, writer.raw_len()?);
         writer.append(&event)?;
 
         Ok(Ingested {
@@ -212,6 +270,9 @@ impl Receiver {
                 }
                 let mut event = event.clone();
                 event.agent = crate::session_agent(&existing.events);
+                if let Some(marker) = self.profile.marker() {
+                    capture::minimize_event(&mut event, marker);
+                }
                 writer.append(&event)?;
                 appended += 1;
             }
@@ -242,16 +303,53 @@ impl Receiver {
         self.next_seq.clear();
     }
 
-    /// Next `raw_ref` sequence for a session, seeded from disk on first sight so
-    /// a one-shot fallback writer and a long-lived server never collide.
-    fn next_seq(&mut self, session: &str) -> Result<u64, IngestError> {
-        let next = match self.next_seq.get(session) {
-            Some(n) => *n,
+    /// Next `raw_ref` sequence for a session and the raw log's current length.
+    ///
+    /// The cache is trusted only while `raw.jsonl` still has the length this
+    /// receiver left it at. Any other writer — the `emit` fallback after a
+    /// daemon timeout, a direct write under a non-`full` capture profile, or a
+    /// prune that removed the session — changes that length, and the sequence
+    /// is re-seeded from disk, so a long-lived server never reissues a
+    /// `raw_ref` another writer already used. One `stat` per ingest keeps this
+    /// O(1); re-seeding unconditionally would re-parse the whole log each time.
+    fn next_seq(&mut self, session: &str) -> Result<(u64, Option<u64>), IngestError> {
+        let current_len = self.store.raw_len(session)?;
+        let cached = self
+            .next_seq
+            .get(session)
+            .filter(|cache| Some(cache.raw_len) == current_len)
+            .map(|cache| cache.next);
+        let next = match cached {
+            Some(next) => next,
             None => self.seed_from_disk(session)?,
         };
-        self.next_seq
-            .insert(session.to_string(), next.saturating_add(1));
-        Ok(next)
+        Ok((next, current_len))
+    }
+
+    /// Cache `seq + 1` for `session` after appending its raw record, but only
+    /// when the log grew by exactly our own line: a mismatch means another
+    /// writer appended concurrently, so the entry is dropped and the next
+    /// ingest re-seeds from disk.
+    fn remember_raw_len(
+        &mut self,
+        session: &str,
+        seq: u64,
+        len_before: Option<u64>,
+        appended: u64,
+        len_after: u64,
+    ) {
+        let expected = len_before.unwrap_or(0).saturating_add(appended);
+        if len_after == expected {
+            self.next_seq.insert(
+                session.to_string(),
+                SeqCache {
+                    next: seq.saturating_add(1),
+                    raw_len: len_after,
+                },
+            );
+        } else {
+            self.next_seq.remove(session);
+        }
     }
 
     /// First unused sequence: max(`raw-N` on disk) + 1 — not the line count.
@@ -267,6 +365,52 @@ impl Receiver {
             .max();
         Ok(max_seq.map_or(0, |m| m.saturating_add(1)))
     }
+}
+
+/// Decide what source record to keep for `raw_payload` under `profile`.
+///
+/// `full`: verbatim, except the signal-text omission ([`hooks::redact_signal`]).
+/// `minimal`: the signal omission plus the [`capture`] allowlist; a payload that
+/// is not a JSON object cannot be minimized field by field, so it is dropped
+/// whole and recorded as an empty source with [`capture::OMITTED_WHOLE_PAYLOAD`].
+fn retain_source(raw_payload: &str, profile: CaptureProfile) -> Result<Retained, IngestError> {
+    let mut value = serde_json::from_str::<Value>(raw_payload).ok();
+    let mut omitted_fields = value.as_mut().map(hooks::redact_signal).unwrap_or_default();
+    let Some(marker) = profile.marker() else {
+        let raw = match value {
+            Some(value) if !omitted_fields.is_empty() => {
+                serde_json::to_string(&value).map_err(StoreError::from)?
+            }
+            _ => raw_payload.to_string(),
+        };
+        return Ok(Retained {
+            raw,
+            omitted_fields,
+            capture: None,
+            dropped_whole: false,
+        });
+    };
+    let (raw, dropped_whole) = match value {
+        Some(mut value) if value.is_object() => {
+            omitted_fields.extend(capture::minimize_value(&mut value));
+            omitted_fields.sort();
+            omitted_fields.dedup();
+            (
+                serde_json::to_string(&value).map_err(StoreError::from)?,
+                false,
+            )
+        }
+        _ => {
+            omitted_fields = vec![capture::OMITTED_WHOLE_PAYLOAD.to_string()];
+            (String::new(), true)
+        }
+    };
+    Ok(Retained {
+        raw,
+        omitted_fields,
+        capture: Some(marker),
+        dropped_whole,
+    })
 }
 
 /// Classify a raw payload into a normalization target or an error, choosing the
@@ -395,6 +539,7 @@ mod tests {
                     session: "s1".to_string(),
                     raw_ref: format!("raw-{seq}"),
                     omitted_fields: Vec::new(),
+                    capture: None,
                     raw: "{}".to_string(),
                 })
                 .unwrap();
@@ -421,6 +566,53 @@ mod tests {
         // Re-seeded from disk (max=0), so the next ref continues correctly.
         let out = rx.ingest(stop, &FixedClock(TS)).unwrap();
         assert_eq!(out.raw_ref, "raw-1");
+    }
+
+    #[test]
+    fn another_writer_between_ingests_forces_reseed_without_duplicate_raw_refs() {
+        // Arrange: a long-lived receiver (the daemon) and one-shot writers
+        // (the emit fallback / non-full profile) sharing one store.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut daemon = Receiver::new(SessionStore::new(tmp.path()));
+        let stop = r#"{"hook_event_name":"Stop","session_id":"s1","stop_hook_active":false}"#;
+        const ROUNDS: usize = 3;
+
+        // Act: alternate daemon writes with direct writes.
+        let mut refs = Vec::new();
+        for _ in 0..ROUNDS {
+            refs.push(daemon.ingest(stop, &FixedClock(TS)).unwrap().raw_ref);
+            let mut direct = Receiver::with_capture_profile(
+                SessionStore::new(tmp.path()),
+                CaptureProfile::Minimal,
+            );
+            refs.push(direct.ingest(stop, &FixedClock(TS)).unwrap().raw_ref);
+        }
+
+        // Assert: every ref is unique on disk and in order.
+        let on_disk: Vec<String> = daemon
+            .store()
+            .read_raw("s1")
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|r| r.raw_ref)
+            .collect();
+        let expected: Vec<String> = (0..ROUNDS * 2).map(|n| format!("raw-{n}")).collect();
+        assert_eq!(refs, expected);
+        assert_eq!(on_disk, expected);
+    }
+
+    #[test]
+    fn removed_session_reseeds_from_zero() {
+        let (tmp, mut rx) = receiver();
+        let stop = r#"{"hook_event_name":"Stop","session_id":"s1","stop_hook_active":false}"#;
+        rx.ingest(stop, &FixedClock(TS)).unwrap();
+        rx.ingest(stop, &FixedClock(TS)).unwrap();
+        std::fs::remove_dir_all(tmp.path().join("s1")).unwrap();
+
+        let out = rx.ingest(stop, &FixedClock(TS)).unwrap();
+
+        assert_eq!(out.raw_ref, "raw-0");
     }
 
     #[test]

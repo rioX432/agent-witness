@@ -29,7 +29,7 @@ real demand, not feature count.
 | TUI, Markdown/JSON reports, selectors, digest, inventory | Scalable summaries (#87), repo/task grouping (#88), waiting/intervention ledger (#89) |
 | Direct/observed/inferred, raw references, claim panel | Stable citation resolution (#79), explicit task/run lineage (#99), revision-bound manifest (#100) |
 | Subagent tool calls and waiting signals | Explicit nested relationships (#90); live validation (#97) |
-| Local raw storage; partial omission of signal text | Claims matrix (#80), capture profiles, retention, safe export (#98) |
+| Local raw storage; signal-text omission; opt-in `minimal` capture, owner-only new files, deliberate `prune`, minimized `export` (#98, ADR-0007 proposed) | Maintainer decision on defaults (e.g. `minimal` by default, automatic retention) |
 | Internal event schema | Standards mapping and local export spike (#101) |
 | Retrospective facts | External evidence-driven harness evaluation (#102) |
 

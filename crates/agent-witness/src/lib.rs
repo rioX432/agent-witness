@@ -7,9 +7,11 @@
 mod backup;
 mod file_refs;
 
+pub mod capture;
 pub mod claim;
 pub mod digest;
 pub mod emit;
+pub mod export;
 pub mod flags;
 pub mod init;
 pub mod inventory;
@@ -17,6 +19,7 @@ pub mod ls;
 pub mod paths;
 pub mod pick;
 pub mod project;
+pub mod prune;
 pub mod repo;
 pub mod report;
 pub mod skill;

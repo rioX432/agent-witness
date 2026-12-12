@@ -26,8 +26,8 @@ live session; real, version-pinned captures are tracked in #97.
 | Every normalized event carries an `attribution` (`direct`, `observed`, `inferred`) and a `confidence`. | structural: `crates/witness-core/src/event.rs`; tested: `crates/witness-core/src/event.rs::attribution_serializes_as_snake_case` | The label names the kind of source, not whether the content is true. |
 | Hook-derived events are `direct`. | tested: `crates/witness-core/src/hooks.rs::pre_tool_use_maps_to_tool_call_with_direct_attribution` | `direct` means the agent's own hook reported it. It is not authenticated and does not independently verify any side effect. |
 | Transcript-derived events are `observed` and kept apart from hook records. | tested: `crates/witness-core/src/transcript/transcript_v1.rs::extracts_assistant_text_as_observed_transcript_event`, `crates/witness-core/src/receiver.rs::ingest_transcript_appends_observed_events_without_raw_records` | The transcript format is not a stable upstream contract; the adapter is best effort. `--no-transcript` turns it off. |
-| The raw hook payload is stored verbatim next to the normalized event. | tested: `crates/witness-core/src/store.rs::append_raw_then_read_raw_round_trips_verbatim`, `crates/agent-witness/tests/codex_pipeline.rs::configured_codex_fallback_preserves_payload_identity_and_honest_status` | Except the signal-text omission below. Nothing else is redacted. |
-| Text in waiting and permission signals is omitted from the stored record, and the omitted field names are disclosed. | tested: `crates/witness-core/tests/waiting_signals.rs::signal_fixtures_keep_metadata_and_disclose_source_omissions` | Applies only to `Notification`, `PermissionRequest`, `PermissionDenied` and `Interrupt`. Prompts, commands, tool input, tool responses and final messages are stored as received. Fixtures are synthetic. |
+| The raw hook payload is stored verbatim next to the normalized event. | tested: `crates/witness-core/src/store.rs::append_raw_then_read_raw_round_trips_verbatim`, `crates/agent-witness/tests/codex_pipeline.rs::configured_codex_fallback_preserves_payload_identity_and_honest_status` | Under the default `full` capture profile, except the signal-text omission below. Records written under `minimal` are not verbatim and say so (see Privacy, retention and export). |
+| Text in waiting and permission signals is omitted from the stored record, and the omitted field names are disclosed. | tested: `crates/witness-core/tests/waiting_signals.rs::signal_fixtures_keep_metadata_and_disclose_source_omissions` | Applies only to `Notification`, `PermissionRequest`, `PermissionDenied` and `Interrupt`. Under the default `full` profile, prompts, commands, tool input, tool responses and final messages are stored as received. Fixtures are synthetic. |
 | Input that cannot be normalized is recorded as an `error` event, not dropped. | tested: `crates/witness-core/src/hooks.rs::unmapped_hook_event_is_reported`, `crates/witness-core/src/hooks.rs::error_event_is_direct_and_carries_raw_ref` | Nothing is recorded when a hook is not registered, does not fire, or cannot start `agent-witness emit`. |
 | An unsafe session id never becomes a path in the store. | tested: `crates/witness-core/src/store.rs::rejects_path_traversal_session_ids`, `crates/witness-core/src/receiver.rs::path_traversal_session_id_is_quarantined_not_stored_raw` | None known. |
 | No daemon is required: `emit` writes to the store directly when no `watch` daemon acknowledges. | tested: `crates/agent-witness/tests/hooks_pipeline.rs::fallback_path_records_all_fixtures`, `crates/agent-witness/tests/hooks_pipeline.rs::no_ack_from_daemon_triggers_fallback` | None known. |
@@ -76,6 +76,23 @@ live session; real, version-pinned captures are tracked in #97.
 | An existing statusLine command is wrapped, not replaced, and restored exactly on removal. | tested: `crates/agent-witness/src/statusline.rs::foreign_command_is_wrapped_and_restored_exactly` | Unrecognized shapes are left untouched with a warning. |
 | `inventory` reads MCP server names only, never their config values. | tested: `crates/agent-witness/src/inventory.rs::json_round_trips_and_omits_secret_values` | Plugin-provided skills are not listed. |
 
+## Privacy, retention and export
+
+| Claim | Evidence level | Boundary |
+|---|---|---|
+| The capture profile defaults to `full`; `minimal` is opt-in through `agent-witness capture minimal` or `AGENT_WITNESS_CAPTURE`. An unreadable config or unknown value fails closed to `minimal`. | tested: `crates/agent-witness/src/capture.rs::default_is_full_when_nothing_is_configured`, `crates/agent-witness/src/capture.rs::corrupt_config_fails_closed_and_is_never_overwritten`, `crates/agent-witness/src/capture.rs::env_overrides_config_and_unknown_values_fail_closed` | A profile applies to records written after it is set; existing records are never rewritten. |
+| Under `minimal`, no content field reaches `raw.jsonl`, `events.jsonl` or a sidecar, for every hook route, malformed input and transcript prose. | tested: `crates/witness-core/tests/capture_canaries.rs::minimal_profile_persists_no_canary_in_raw_events_or_sidecars`, `crates/agent-witness/tests/privacy_pipeline.rs::minimal_emit_never_reaches_the_daemon_and_stores_no_canary` | Allowlist, not a secret scanner: kept fields (file paths, cwd, session ids, tool names) are stored whatever they contain. Checked with synthetic canaries only. Best effort, not a data-loss-prevention guarantee. |
+| A minimized record is labelled `minimal-v1` and names every omitted field; it is never presented as verbatim. | tested: `crates/witness-core/tests/capture_canaries.rs::minimal_profile_keeps_allowlisted_metadata_and_names_omissions`, `crates/witness-core/src/capture.rs::minimal_keeps_allowlisted_metadata_and_names_every_omission` | A payload that is not a JSON object is dropped whole and marked `*`. |
+| A non-`full` `emit` writes the store itself and never forwards to the `watch` daemon; a daemon that resolves `minimal` minimizes what it receives. | tested: `crates/agent-witness/tests/privacy_pipeline.rs::minimal_emit_never_reaches_the_daemon_and_stores_no_canary`, `crates/agent-witness/tests/privacy_pipeline.rs::daemon_resolving_minimal_minimizes_payloads_from_a_full_emit` | The daemon reads only its own environment and the config file, not the environment of the hook process. |
+| Directories the store creates are `0700` and files it creates are `0600`; existing ones keep their mode. | tested: `crates/witness-core/tests/capture_canaries.rs::new_store_directories_and_files_are_owner_only`, `crates/witness-core/tests/capture_canaries.rs::existing_directory_permissions_are_not_changed`, `crates/agent-witness/src/capture.rs::config_file_is_owner_only` | Unix only. A store created before this change keeps its old modes. Any process running as the same user can still read everything. |
+| Records written before capture profiles read unchanged. | tested: `crates/witness-core/tests/capture_canaries.rs::pre_issue_98_records_without_capture_markers_still_read` | None known. |
+| `prune` deletes nothing without `--yes`. | tested: `crates/agent-witness/tests/privacy_pipeline.rs::prune_dry_run_selects_old_idle_sessions_and_deletes_nothing` | There is no automatic retention; nothing is deleted unless you run `prune --yes`. |
+| `prune` never deletes a session inferred active, and re-checks just before each deletion. | tested: `crates/agent-witness/tests/privacy_pipeline.rs::confirmed_prune_removes_the_session_with_its_sidecars_and_keeps_active_ones`, `crates/agent-witness/tests/privacy_pipeline.rs::a_session_that_becomes_active_after_planning_is_skipped` | "Active" is inferred (see Outcomes): a crashed session reads idle after the window, and a session stuck in an unresolved wait is never pruned. The re-check is not a lock: a hook that already opened the session's files before the rename appends into the trashed copy, and that record is deleted with it. |
+| An interrupted prune leaves the store readable, and its leftovers are purged by the next `prune --yes`. | tested: `crates/witness-core/src/retention.rs::interrupted_removal_leaves_store_readable_and_is_purged_later`, `crates/agent-witness/tests/privacy_pipeline.rs::interrupted_prune_leftovers_are_reported_by_dry_run_and_purged_by_yes` | Crash-safety relies on `rename` being atomic, which holds when the trash directory and the store are on the same filesystem (both under `~/.agent-witness`). |
+| `prune` never follows or removes a symlinked session directory. | tested: `crates/witness-core/src/retention.rs::symlinked_session_directory_is_never_removed_or_followed`, `crates/agent-witness/tests/privacy_pipeline.rs::prune_never_follows_a_symlinked_session_directory` | Unix tests only. |
+| `export` is minimized to the same allowlist by default, whatever profile recorded the session; `--full` is an explicit opt-in. Nothing is uploaded. | tested: `crates/agent-witness/tests/privacy_pipeline.rs::default_export_is_minimized_even_for_a_full_capture_and_full_is_opt_in` | Same allowlist boundary as `minimal`. |
+| A report of a minimized session shows omissions, not content or silence. | tested: `crates/agent-witness/tests/privacy_pipeline.rs::report_of_a_minimal_session_shows_omissions_not_canaries` | `report` itself is not minimized: for a `full` session it shows commands, prompts and the final message. Use `export` to share minimized data. |
+
 ## Limits
 
 | Claim | Evidence level | Boundary |
@@ -83,27 +100,34 @@ live session; real, version-pinned captures are tracked in #97.
 | agent-witness observes; it does not block or sandbox. `emit` prints no hook decision. | structural: `crates/agent-witness/src/emit.rs`, `crates/agent-witness/src/main.rs` | A failing `emit` exits with status 1, which Claude Code treats as a non-blocking hook error; Codex's handling was not checked. It is not a security boundary. |
 | No coverage guarantee. | limit | Side effects inside `Bash("script.sh")` and anything a hook does not report are never seen. Missing evidence stays missing. |
 | Records are not tamper-proof. | limit | Any process running as the same user can edit or delete the store. Append-only JSONL is not a signature. |
+| Minimization is not a guarantee. | limit | The `minimal` profile and the default export keep allowlisted metadata, which can itself be sensitive. Under `full`, nothing but signal text is removed. Threat model: [ADR-0007](adr/0007-capture-profiles-retention-export.md). |
 | Synthetic fixtures are labelled as synthetic. | tested: `crates/witness-core/tests/fixtures_lint.rs::failure_hook_fixture_is_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::subagent_fixtures_are_explicitly_synthetic_and_doc_derived` | Labels are checked for the scenarios those tests name. |
 
 ## Data inventory
 
 | Location | What it holds | Kept until |
 |---|---|---|
-| `~/.agent-witness/sessions/<id>/raw.jsonl` | Hook payloads as received: prompts, commands, tool input and responses, final messages, file paths, cwd. Signal text is omitted as described above. | You delete it. |
-| `~/.agent-witness/sessions/<id>/events.jsonl` | Normalized events, including assistant prose taken from the transcript. | You delete it. |
+| `~/.agent-witness/sessions/<id>/raw.jsonl` | `full`: hook payloads as received: prompts, commands, tool input and responses, final messages, file paths, cwd; signal text omitted as described above. `minimal`: allowlisted metadata only, with `capture` and `omitted_fields`. | You delete it, or `prune --yes` selects it. |
+| `~/.agent-witness/sessions/<id>/events.jsonl` | Normalized events. `full`: including assistant prose taken from the transcript. `minimal`: metadata with a `capture` marker naming omitted fields. | You delete it, or `prune --yes` selects it. |
 | `~/.agent-witness/sessions/<id>/meta.json` | Session id, first-seen time, configured agent. | You delete it. |
 | `~/.agent-witness/sessions/<id>/usage.json` | Per-model token totals derived from the transcript. | You delete it. |
 | `~/.agent-witness/sessions/<id>/summary.json` | Derived digest data: project key and name from the first cwd, agent identity, first event time, prompt, tool, command, flag and test-command counts, and every distinct `file_path` a tool call referenced. Safe to delete; `digest` rebuilds it. A crash mid-write can leave a `summary.json.tmp.<pid>` file beside it, which nothing reads. | You delete it. |
-| `$XDG_RUNTIME_DIR/agent-witness/witness.sock`, else `~/.agent-witness/witness.sock` | Socket for the optional `watch` daemon. | `watch` exits. |
+| `~/.agent-witness/config.json` | `capture_profile` written by `agent-witness capture`. | You delete it. |
+| `~/.agent-witness/prune-trash/` | Session directories mid-removal; normally empty. Non-empty only after an interrupted `prune --yes`. | The next `prune --yes`. |
+| `$XDG_RUNTIME_DIR/agent-witness/witness.sock`, else `~/.agent-witness/witness.sock` | Socket for the optional `watch` daemon (mode `0600`). | `watch` exits. |
 | `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.claude/skills/witness/SKILL.md`, and their `.bak-<timestamp>` backups | Hook registrations, the `/witness` skill, and the previous file content. | You delete them, or `init --remove` for the managed entries. |
 
-There is no automatic retention, rotation, redaction, encryption or upload.
-Files are created with the permissions your umask gives them. Reports can
-contain anything above; inspect one before sharing it.
+There is no automatic retention, rotation, encryption or upload. Redaction is
+limited to signal text (`full`) or the metadata allowlist (`minimal`); see
+[ADR-0007](adr/0007-capture-profiles-retention-export.md). New directories and
+files are owner-only on Unix; files created before that keep the permissions
+your umask gave them. `prune` reports disk usage and deletes old sessions only
+on `--yes`. Reports of `full` sessions can contain anything above; inspect one
+before sharing it, or share `agent-witness export`, which is minimized by
+default.
 
 ## Planned, not shipped
 
-- Privacy profiles, retention and safe export: #98.
 - Real, version-pinned hook captures and compatibility tests: #97.
 - Session identity and evidence manifest: #99, #100.
 - Interoperable export: #101.

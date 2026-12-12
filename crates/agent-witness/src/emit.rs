@@ -17,7 +17,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use agent_witness_core::{AgentIdentity, Receiver, SessionStore, SystemClock};
+use agent_witness_core::{AgentIdentity, CaptureProfile, Receiver, SessionStore, SystemClock};
 use anyhow::Result;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -83,6 +83,34 @@ pub async fn run_emit_with_agent(
     transcript_enabled: bool,
     agent: Option<AgentIdentity>,
 ) -> Result<EmitOutcome> {
+    run_emit_with_profile(
+        socket,
+        sessions_root,
+        payload,
+        transcript_enabled,
+        agent,
+        CaptureProfile::Full,
+    )
+    .await
+}
+
+/// Like [`run_emit_with_agent`], persisting under `profile` (issue #98).
+///
+/// A non-`full` profile is applied in this process and the payload is written
+/// to the store directly: it is never sent to the `watch` daemon, so a daemon
+/// that predates capture profiles can never persist unminimized content.
+pub async fn run_emit_with_profile(
+    socket: &Path,
+    sessions_root: &Path,
+    payload: String,
+    transcript_enabled: bool,
+    agent: Option<AgentIdentity>,
+    profile: CaptureProfile,
+) -> Result<EmitOutcome> {
+    if profile != CaptureProfile::Full {
+        fallback(sessions_root, &payload, transcript_enabled, agent, profile)?;
+        return Ok(EmitOutcome::Fallback);
+    }
     let (message, ack) = match agent {
         Some(agent) => (
             format!(
@@ -99,7 +127,7 @@ pub async fn run_emit_with_agent(
     match forward(socket, &message, ack).await {
         Ok(()) => Ok(EmitOutcome::Forwarded),
         Err(_) => {
-            fallback(sessions_root, &payload, transcript_enabled, agent)?;
+            fallback(sessions_root, &payload, transcript_enabled, agent, profile)?;
             Ok(EmitOutcome::Fallback)
         }
     }
@@ -137,8 +165,9 @@ fn fallback(
     payload: &str,
     transcript_enabled: bool,
     agent: Option<AgentIdentity>,
+    profile: CaptureProfile,
 ) -> Result<()> {
-    let mut receiver = Receiver::new(SessionStore::new(sessions_root));
+    let mut receiver = Receiver::with_capture_profile(SessionStore::new(sessions_root), profile);
     receiver.ingest_with_agent(payload, &SystemClock, agent)?;
     crate::transcript::ingest_on_stop(&mut receiver, payload, &SystemClock, transcript_enabled);
     // Last, so the digest sidecar covers the transcript events just appended.
