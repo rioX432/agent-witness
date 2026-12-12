@@ -1,0 +1,36 @@
+{
+  "scenario": "harness-eval",
+  "provenance": "synthetic",
+  "description": "Hand-written harness-evaluation corpus for issue #102. Eight cases of one synthetic task family (implement parse_duration per spec/parse.md revision r2), each with the hook payloads agent-witness would receive, a run ledger, an expected-outcome file holding the independent verifier's result, and the trace facts the recipe is expected to derive. No agent, model or verifier was run; every outcome was assigned by hand when the case was written.",
+  "contract_source": "https://code.claude.com/docs/en/hooks",
+  "contract_verified_on": "2026-12-12",
+  "sanitized_by": "Hand-authored placeholders (/home/user, toolu_0001-style ids, example/he-project); checked by fixtures_lint.rs::harness_eval_corpus_is_synthetic_sanitized_and_consistent.",
+  "generated_by": "A one-off script outside the repository; the committed files are the source of truth and are edited by hand from here on.",
+  "files_per_case": {
+    "hooks.jsonl": "Hook payloads in receive order (one or more sessions).",
+    "case.json": "Run ledger: task and spec revision, harness label and varied feature, model label, seed status, environment, and per session the AGENT_WITNESS_* variables and the receive time of each hook line.",
+    "expected-outcome.json": "The independent outcome per run, as an external verifier would report it. agent-witness never reads this file; only the test compares against it.",
+    "expected-facts.json": "The facts the recipe in docs/recipes/harness-eval.md should derive from agent-witness output for this case."
+  },
+  "cases": [
+    "success",
+    "misleading-self-report",
+    "failing-test-edited",
+    "waiting",
+    "retry",
+    "misconfigured-hook",
+    "pair-baseline",
+    "pair-variant"
+  ],
+  "event_counts": {
+    "success": 9,
+    "misleading-self-report": 9,
+    "failing-test-edited": 11,
+    "waiting": 9,
+    "retry": 16,
+    "misconfigured-hook": 5,
+    "pair-baseline": 9,
+    "pair-variant": 15
+  },
+  "notes": "Payload shapes follow the existing synthetic Claude Code fixtures (compat-claude-*, claude-waiting, claude-tool-failure). Whether a real failing Bash call fires PostToolUseFailure, and whether AGENT_WITNESS_* variables reach hook commands, is not verified live (#97). The Skill tool call in pair-variant stands in for the varied harness feature; its payload shape was chosen by hand. Token usage is deliberately absent: hook payloads carry none."
+}

@@ -1,0 +1,19 @@
+{
+  "case": "pair-baseline",
+  "provenance": "synthetic",
+  "test_commands": [
+    [
+      "cargo test legacy_parse",
+      "ok"
+    ]
+  ],
+  "failed_test_commands": 0,
+  "test_files_edited": [],
+  "tool_calls_without_result": 0,
+  "wait_signals": 0,
+  "claim_tension_cues": 0,
+  "touched_files": [
+    "src/parse.rs"
+  ],
+  "skill_calls": 0
+}

@@ -152,6 +152,19 @@ Experimental (mapping `aw-otlp-v1`, [ADR-0011](adr/0011-otel-interop-export-firs
 | Every recorded event is cited exactly once in the export, with its `aw:v1:` reference and attribution; a re-delivered tool hook is folded into the one span of its `tool_use_id` and cited in `aw.duplicate_refs`. | tested: `crates/agent-witness/tests/otlp_export.rs::every_recorded_event_is_cited_exactly_once`, `crates/agent-witness/tests/otlp_export.rs::redelivered_tool_hooks_fold_into_one_span_and_are_each_cited_once`, `crates/agent-witness/tests/otlp_export.rs::a_result_recorded_before_its_call_keeps_one_span` | Content is dropped by default; events are not. Folded events carry only their references, not their attribution. A re-delivered `SubagentStart` still opens a second worker span. An event without a `raw_event_ref` is counted, not cited. Generic OTel tools ignore `aw.attribution`. |
 | No Agent Trace records are emitted. | limit | The record has referenced paths but no line ranges or revisions; see the gap matrix in the mapping doc. |
 
+## Harness evaluation (research)
+
+Research for #102 ([protocol](research/harness-eval/PROTOCOL.md), [results](research/harness-eval/RESULTS.md)). Everything here is tested against the synthetic corpus in `tests/fixtures/harness-eval/` only: no agent, model or verifier was run, and every outcome in it was assigned by hand.
+
+| Claim | Evidence level | Boundary |
+|---|---|---|
+| The harness-evaluation corpus is labelled synthetic, passes the fixture sanitization scan, and gives every run an independent outcome kept outside the store. | tested: `crates/witness-core/tests/fixtures_lint.rs::harness_eval_corpus_is_synthetic_sanitized_and_consistent` | The outcomes were written by hand, not produced by a verifier. |
+| In the synthetic pair, two runs of one task with the same touched-file set, final messages that claim passing tests and unknown token usage are told apart in the record by which test command ran and by the varied feature's Skill call. | tested: `crates/agent-witness/tests/harness_eval.rs::pair_is_separated_by_recorded_checks_not_by_message_files_or_tokens` | One hand-written pair. It shows that the record can carry such a difference, not that a real harness change produces it or improves outcomes. |
+| A test command that failed before a final message, and a passing run that followed an edit of the test file, are visible with resolvable `aw:v1:` references. | tested: `crates/agent-witness/tests/harness_eval.rs::self_report_tension_and_test_edits_are_visible_with_citations`, `crates/agent-witness/tests/harness_eval.rs::findings_cite_resolvable_refs_and_replay_is_deterministic` | The cues point at tension; whether the message is wrong is decided by the independent outcome. Test-file detection is the path heuristic above. |
+| A missing `PostToolUse` registration shows as `not_configured` in `doctor` and as tool calls without a result in the report, while the run's independent outcome can still be a pass. | tested: `crates/agent-witness/tests/harness_eval.rs::missing_hook_shows_in_doctor_and_recording_gaps_not_as_agent_failure` | `doctor` reads the configuration now, not the configuration the session ran under. |
+| A declared retry is linked to the run it retries, and task wall span is reported separately from summed session spans. | tested: `crates/agent-witness/tests/harness_eval.rs::retry_is_linked_by_declared_context_and_wall_span_exceeds_agent_time`, `crates/agent-witness/tests/harness_eval.rs::waiting_case_attributes_elapsed_time_to_a_wait_signal` | Wait intervals are derived by the recipe from event times, not recorded by agent-witness; a session span is not agent working time. |
+| No real baseline or variant run has been made; there are no performance, cost or improvement results. | limit | Real runs need a maintainer-approved budget, model and harness feature; see the results page. |
+
 ## Limits
 
 | Claim | Evidence level | Boundary |
@@ -192,4 +205,5 @@ default.
 - Real, version-pinned hook captures and compatibility tests: #97.
 - Live validation that hook commands receive `AGENT_WITNESS_*` variables: #97.
 - Evidence manifest: #100.
+- Real harness-evaluation runs (baseline and variant): #102, waiting on a maintainer decision.
 - Production OpenTelemetry exporters, native OTel import and Agent Trace export: no-go for now (ADR-0011, #101).
