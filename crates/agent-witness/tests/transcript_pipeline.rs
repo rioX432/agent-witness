@@ -166,3 +166,28 @@ async fn wait_for_socket(socket: &Path) {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
 }
+
+/// A `SubagentStop` names the main transcript in `transcript_path`, but only the
+/// session's own `Stop` / `SessionEnd` triggers an ingest, so a worker finishing
+/// never re-reads the transcript or double-counts its usage (issue #90).
+#[tokio::test]
+async fn subagent_stop_does_not_trigger_transcript_ingest() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let sessions_root = tmp.path().join("sessions");
+    let absent_socket = tmp.path().join("no-such.sock");
+    let transcript = write_transcript(tmp.path());
+    let payload = format!(
+        r#"{{"hook_event_name":"SubagentStop","session_id":"s-sub","stop_hook_active":false,"agent_id":"agent-1","agent_type":"Explore","last_assistant_message":"worker","transcript_path":"{}"}}"#,
+        transcript.display()
+    );
+
+    emit::run_emit(&absent_socket, &sessions_root, payload, TRANSCRIPT)
+        .await
+        .unwrap();
+
+    let store = SessionStore::new(&sessions_root);
+    let events = store.read("s-sub").unwrap().events;
+    assert_eq!(events.len(), 1);
+    assert!(events.iter().all(|e| e.source == Source::Hooks));
+    assert_eq!(store.read_usage("s-sub").unwrap(), None);
+}

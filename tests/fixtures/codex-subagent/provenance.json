@@ -1,0 +1,20 @@
+{
+  "scenario": "codex-subagent",
+  "provenance": "synthetic",
+  "description": "Doc-derived, hand-written Codex subagent start and stop around one tool call; not recorded from a live session.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://learn.chatgpt.com/docs/hooks",
+  "contract_verified_on": "2026-12-12",
+  "sanitized_by": "Hand-authored with fixture placeholders; checked by fixtures_lint.rs.",
+  "event_count": 7,
+  "event_sequence": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "SubagentStart",
+    "PreToolUse",
+    "PostToolUse",
+    "SubagentStop",
+    "Stop"
+  ],
+  "notes": "No Codex binary was available, so nothing was captured. The docs list agent_id, agent_type, permission_mode and turn_id on SubagentStart, add agent_transcript_path, stop_hook_active and last_assistant_message on SubagentStop, and say subagent hooks use the parent session id. The docs do not list agent_id on PreToolUse/PostToolUse, so the Bash call carries none and cannot be attributed to the worker; the recorder must not infer it from ordering. All ids, text and commands are synthetic."
+}

@@ -214,6 +214,8 @@ fn meta_tag(kind: EventKind) -> String {
         EventKind::PermissionRequest => "PERMISSION REQUEST",
         EventKind::PermissionDenied => "AUTO DENIAL",
         EventKind::Interrupt => "INTERRUPT",
+        EventKind::SubagentStart => "SUBAGENT START",
+        EventKind::SubagentStop => "SUBAGENT STOP",
         // Tool kinds are handled before this is reached.
         EventKind::ToolCall | EventKind::ToolResult | EventKind::ToolFailure => "TOOL",
     }
@@ -248,6 +250,7 @@ fn meta_summary(ev: &AgentEvent) -> String {
         EventKind::Stop => "last_assistant_message",
         EventKind::SessionEnd => "reason",
         EventKind::Error => "error",
+        EventKind::SubagentStart | EventKind::SubagentStop => "agent_type",
         _ => return String::new(),
     };
     ev.payload

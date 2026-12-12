@@ -170,6 +170,14 @@ pub enum EventKind {
     PermissionDenied,
     /// Codex reported an interrupted main-thread turn.
     Interrupt,
+    /// A subagent (worker) was spawned or resumed (`SubagentStart`). The
+    /// worker's `agent_id` / `agent_type` are in the payload when the agent
+    /// supplied them; hierarchy is never reconstructed from timing.
+    SubagentStart,
+    /// A subagent finished responding (`SubagentStop`). Its
+    /// `last_assistant_message` is the worker's report, never the session's
+    /// final word: only a root [`EventKind::Stop`] speaks for the session.
+    SubagentStop,
     /// The agent stopped / a turn ended.
     Stop,
     /// The session terminated (Claude Code `SessionEnd`). Unlike [`Stop`],

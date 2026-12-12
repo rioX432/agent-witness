@@ -1,0 +1,26 @@
+{
+  "scenario": "claude-subagent",
+  "provenance": "synthetic",
+  "description": "Doc-derived, hand-written subagent lifecycle with one foreground and one background worker; not recorded from a live session.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://code.claude.com/docs/en/hooks#subagentstop",
+  "contract_verified_on": "2026-12-12",
+  "sanitized_by": "Hand-authored with fixture placeholders; checked by fixtures_lint.rs.",
+  "event_count": 13,
+  "event_sequence": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "SubagentStart(agent-0001)",
+    "PreToolUse",
+    "SubagentStart(agent-0002)",
+    "PreToolUse(agent-0001)",
+    "PostToolUse(agent-0001)",
+    "SubagentStop(agent-0001)",
+    "PostToolUse",
+    "PostToolUse",
+    "Stop",
+    "SubagentStop(agent-0002)"
+  ],
+  "notes": "No live capture was taken. The docs state SubagentStart carries agent_id and agent_type, SubagentStop adds stop_hook_active, agent_transcript_path and last_assistant_message, and tool hooks fired inside a subagent carry agent_id and agent_type. The background worker's SubagentStop arriving after the main Stop is a hand-written ordering chosen to pin that a worker report is never the session's final message; its real timing was not observed. All ids, text and commands are synthetic."
+}

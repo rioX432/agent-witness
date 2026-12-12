@@ -72,6 +72,8 @@ const MANAGED_HOOKS: &[(&str, bool)] = &[
     ("Notification", false),
     ("PermissionRequest", true),
     ("PermissionDenied", true),
+    ("SubagentStart", true),
+    ("SubagentStop", true),
     ("Stop", false),
     ("SessionEnd", false),
 ];

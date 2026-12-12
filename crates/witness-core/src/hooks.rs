@@ -33,6 +33,16 @@ pub const HOOK_STOP: &str = "Stop";
 /// `reason`, unlike the per-turn `Stop`). Public for the same transcript-bridge
 /// trigger as [`HOOK_STOP`].
 pub const HOOK_SESSION_END: &str = "SessionEnd";
+const HOOK_SUBAGENT_START: &str = "SubagentStart";
+const HOOK_SUBAGENT_STOP: &str = "SubagentStop";
+
+/// Common input field naming the subagent (or in-process teammate) a hook fired
+/// in. Absent on root-session hooks.
+pub const FIELD_AGENT_ID: &str = "agent_id";
+/// Common input field naming the agent type. Claude Code also sends it on root
+/// hooks when the session runs with `--agent`, so it alone does not mark a
+/// worker; `agent_id` does.
+pub const FIELD_AGENT_TYPE: &str = "agent_type";
 
 /// Why a payload could not be normalized. The receiver turns these into an
 /// [`EventKind::Error`] event rather than dropping the input.
@@ -162,13 +172,34 @@ pub fn normalize_with_agent(
             project(obj, &["tool_name", "tool_use_id", "cwd"]),
         ),
         "Interrupt" => (EventKind::Interrupt, project(obj, &["turn_id", "cwd"])),
+        HOOK_SUBAGENT_START => (EventKind::SubagentStart, project(obj, &["turn_id", "cwd"])),
+        HOOK_SUBAGENT_STOP => (
+            EventKind::SubagentStop,
+            project(
+                obj,
+                &[
+                    "last_assistant_message",
+                    "stop_hook_active",
+                    "agent_transcript_path",
+                    "turn_id",
+                    "cwd",
+                ],
+            ),
+        ),
         other => return Err(NormalizeError::UnmappedHookEvent(other.to_string())),
     };
 
-    // Always carry the hook event name so a normalized event is self-describing.
+    // Always carry the hook event name so a normalized event is self-describing,
+    // and keep the worker identity on every event that carries one (issue #90):
+    // copied only when supplied, never inferred from timing or tool order.
     let mut payload = payload;
     if let Value::Object(map) = &mut payload {
         map.insert(FIELD_HOOK_EVENT_NAME.to_string(), json!(hook_event));
+        for key in [FIELD_AGENT_ID, FIELD_AGENT_TYPE] {
+            if let Some(value) = obj.get(key) {
+                map.insert(key.to_string(), value.clone());
+            }
+        }
     }
 
     let mut event = AgentEvent::new(
@@ -322,6 +353,57 @@ mod tests {
             let ev = normalize(&parse(line), TS, "r").unwrap();
             assert_eq!(ev.kind, expected, "for {line}");
         }
+    }
+
+    #[test]
+    fn subagent_start_and_stop_map_to_their_own_kinds() {
+        let start = parse(
+            r#"{"hook_event_name":"SubagentStart","session_id":"s","cwd":"/p",
+                "agent_id":"agent-a","agent_type":"Explore"}"#,
+        );
+        let ev = normalize(&start, TS, "r").unwrap();
+        assert_eq!(ev.kind, EventKind::SubagentStart);
+        assert_eq!(ev.attribution, Attribution::Direct);
+        assert_eq!(ev.payload["agent_id"], json!("agent-a"));
+        assert_eq!(ev.payload["agent_type"], json!("Explore"));
+
+        let stop = parse(
+            r#"{"hook_event_name":"SubagentStop","session_id":"s","cwd":"/p",
+                "stop_hook_active":false,"agent_id":"agent-a","agent_type":"Explore",
+                "agent_transcript_path":"/t/subagents/agent-a.jsonl",
+                "last_assistant_message":"worker report","background_tasks":[]}"#,
+        );
+        let ev = normalize(&stop, TS, "r").unwrap();
+        assert_eq!(ev.kind, EventKind::SubagentStop);
+        assert_eq!(ev.payload["last_assistant_message"], json!("worker report"));
+        assert_eq!(
+            ev.payload["agent_transcript_path"],
+            json!("/t/subagents/agent-a.jsonl")
+        );
+        assert_eq!(ev.payload["agent_id"], json!("agent-a"));
+        // Parent-scoped arrays are not worker evidence and are not projected.
+        assert!(ev.payload.get("background_tasks").is_none());
+    }
+
+    #[test]
+    fn tool_events_keep_worker_identity_only_when_supplied() {
+        let worker = parse(
+            r#"{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/p",
+                "tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"ls"},
+                "agent_id":"agent-a","agent_type":"Explore"}"#,
+        );
+        let ev = normalize(&worker, TS, "r").unwrap();
+        assert_eq!(ev.payload["agent_id"], json!("agent-a"));
+        assert_eq!(ev.payload["agent_type"], json!("Explore"));
+
+        let root = parse(
+            r#"{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/p",
+                "tool_name":"Bash","tool_use_id":"t2","tool_response":"ok"}"#,
+        );
+        let ev = normalize(&root, TS, "r").unwrap();
+        // Unknown stays unknown: no identity is invented for root events.
+        assert!(ev.payload.get("agent_id").is_none());
+        assert!(ev.payload.get("agent_type").is_none());
     }
 
     #[test]

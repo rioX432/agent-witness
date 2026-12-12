@@ -390,6 +390,10 @@ mod tests {
         let prompt = serde_json::json!({"session_id": id, "hook_event_name": "UserPromptSubmit"});
         refresh_on_stop(&store, &prompt.to_string());
         assert_eq!(store.read_summary_bytes(&id).unwrap(), None);
+        // A worker finishing is not the session's turn end (issue #90).
+        let worker = serde_json::json!({"session_id": id, "hook_event_name": "SubagentStop"});
+        refresh_on_stop(&store, &worker.to_string());
+        assert_eq!(store.read_summary_bytes(&id).unwrap(), None);
 
         let stop = serde_json::json!({"session_id": id, "hook_event_name": "Stop"});
         refresh_on_stop(&store, &stop.to_string());

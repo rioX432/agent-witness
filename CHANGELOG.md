@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Re-run `agent-witness init` after upgrading so Claude Code registers the subagent hooks.
+
+### Added
+- Subagent start and stop are recorded as additive event kinds, `subagent_start` and `subagent_stop`, for Claude Code and Codex. `init` now registers Claude Code's `SubagentStart` / `SubagentStop`. `agent_id` and `agent_type` are kept on any event whose hook supplied them, including tool calls made inside a Claude Code subagent; nothing is inferred when they are absent (Codex documents no `agent_id` on tool hooks). A worker's `last_assistant_message` is never used as the session's final message, and a worker finishing after the main `Stop` does not make the session look mid-turn or trigger a transcript read. Not yet confirmed against a live session: both fixtures are hand-written from the hooks documentation (#90)
+
+### Fixed
+- Codex `SubagentStart` / `SubagentStop`, which `init --codex` already registered, were recorded as `error` events (unmapped hook). They now map to the new event kinds (#90)
+
 ### Changed
 - `digest` reads a per-session `summary.json` sidecar instead of re-reading every `events.jsonl`. The sidecar is written after `Stop` / `SessionEnd`, and by `digest` itself for any session it had to read in full, so older stores are rebuilt on the first run. It is used only when its version and the fingerprint of `events.jsonl` and `raw.jsonl` (length, mtime, hash of the last 4 KiB) match the files on disk; otherwise the session is read in full, so the digest output is unchanged. An unreadable sidecar is reported on stderr. On a synthetic 1,000-session, 1.4 GB store (4 vCPU Xeon 2.3 GHz, warm page cache), `digest --json` went from about 2.5 s to about 37 ms once sidecars existed; the first run took about 2.1 s. Reproduce with `cargo run --release -p agent-witness --example digest_bench`. Refreshing the sidecar adds a full read of the session to each `Stop` hook (+2.7 ms p50 on a 0.7 MB session in the same setup) (#87)
 
