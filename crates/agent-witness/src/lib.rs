@@ -9,6 +9,7 @@ mod file_refs;
 
 pub mod claim;
 pub mod digest;
+pub mod doctor;
 pub mod emit;
 pub mod flags;
 pub mod init;

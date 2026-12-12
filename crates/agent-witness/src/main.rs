@@ -10,7 +10,7 @@ use agent_witness::init::{self, InitOutcome, InitReport};
 use agent_witness::report::{self, JsonExporter, MarkdownExporter, SessionExporter};
 use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
-use agent_witness::{digest, emit, inventory, ls, paths, pick, summary, top, tui, watch};
+use agent_witness::{digest, doctor, emit, inventory, ls, paths, pick, summary, top, tui, watch};
 use agent_witness_core::{
     collect_summaries, resolve, AgentIdentity, AgentName, Clock, SessionStore, SystemClock,
     DEFAULT_LIVE_WINDOW_MS,
@@ -62,6 +62,11 @@ enum Command {
     /// time window, grouped by project, into a factual summary (sessions,
     /// prompts, tool calls, files, commands, flags, tokens). Facts only.
     Digest(DigestArgs),
+    /// Read-only capture-health check: hook configuration per agent, ingest
+    /// mode, last observed events, input errors and per-event coverage
+    /// (not_configured / not_observed / observed / unsupported / unknown),
+    /// with remediation. Writes nothing.
+    Doctor(DoctorArgs),
     /// Claude Code statusLine command: read the statusline JSON on stdin and
     /// print a one-line recording segment for the current session (install it
     /// with `init --statusline`).
@@ -76,6 +81,14 @@ struct StatuslineArgs {
     /// written by hand.
     #[arg(long = "wrap-v1", value_name = "PAYLOAD")]
     wrap_v1: Option<String>,
+}
+
+/// Arguments for `agent-witness doctor`.
+#[derive(Debug, Args)]
+struct DoctorArgs {
+    /// Emit machine-readable JSON instead of text (same data).
+    #[arg(long)]
+    json: bool,
 }
 
 /// Arguments for `agent-witness ls`.
@@ -275,8 +288,12 @@ async fn main() -> Result<()> {
         }
         Command::Emit(args) => {
             let paths = paths::resolve()?;
-            let mut payload = String::new();
-            tokio::io::stdin().read_to_string(&mut payload).await?;
+            // Bytes, not `read_to_string`: a payload that is not valid UTF-8
+            // must still be recorded (as an error event) rather than make the
+            // hook fail before anything is written.
+            let mut bytes = Vec::new();
+            tokio::io::stdin().read_to_end(&mut bytes).await?;
+            let payload = String::from_utf8_lossy(&bytes).into_owned();
             emit::run_emit_with_agent(
                 &paths.socket,
                 &paths.sessions_root,
@@ -394,6 +411,27 @@ async fn main() -> Result<()> {
                 inventory::to_json(&report)?
             } else {
                 inventory::to_markdown(&report)
+            };
+            print!("{rendered}");
+        }
+        Command::Doctor(args) => {
+            let paths = paths::resolve()?;
+            let inputs = doctor::DoctorInputs {
+                home: paths::home_dir()?,
+                cwd: std::env::current_dir()?,
+                sessions_root: paths.sessions_root,
+                socket: paths.socket,
+                codex_home: std::env::var_os("CODEX_HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(std::path::PathBuf::from),
+                path_env: std::env::var_os("PATH"),
+                now_ms: SystemClock.now_ms(),
+            };
+            let report = doctor::run_doctor(&inputs)?;
+            let rendered = if args.json {
+                doctor::to_json(&report)?
+            } else {
+                doctor::to_text(&report)
             };
             print!("{rendered}");
         }

@@ -220,24 +220,18 @@ impl SessionStore {
         }
 
         let events_path = dir.join(EVENTS_FILE);
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&events_path)
-            .map_err(|e| StoreError::io(&events_path, e))?;
+        let (file, events_mid_line) = open_append(&events_path)?;
 
         let raw_path = dir.join(RAW_FILE);
-        let raw_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&raw_path)
-            .map_err(|e| StoreError::io(&raw_path, e))?;
+        let (raw_file, raw_mid_line) = open_append(&raw_path)?;
 
         Ok(SessionWriter {
             events_path,
             file,
+            events_mid_line,
             raw_path,
             raw_file,
+            raw_mid_line,
         })
     }
 
@@ -519,16 +513,69 @@ fn read_jsonl<T: serde::de::DeserializeOwned>(path: &Path) -> Result<(Vec<T>, us
 pub struct SessionWriter {
     events_path: PathBuf,
     file: File,
+    /// The log ended without a newline when opened (a writer died mid-line).
+    events_mid_line: bool,
     raw_path: PathBuf,
     raw_file: File,
+    raw_mid_line: bool,
+}
+
+/// Open `path` for appending and report whether it currently ends mid-line.
+///
+/// A process killed during a write (an agent's hook timeout, a crash) can
+/// leave a torn last line with no trailing newline. Appending straight after
+/// it would glue the next record onto the fragment and corrupt *both*; the
+/// writer instead starts its first record on a fresh line, so only the torn
+/// fragment is lost (and counted as a corrupt line by readers).
+fn open_append(path: &Path) -> Result<(File, bool), StoreError> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(path)
+        .map_err(|e| StoreError::io(path, e))?;
+    let len = file.metadata().map_err(|e| StoreError::io(path, e))?.len();
+    if len == 0 {
+        return Ok((file, false));
+    }
+    let mut last = [0u8; 1];
+    read_byte_at(&mut file, len - 1, &mut last).map_err(|e| StoreError::io(path, e))?;
+    Ok((file, last[0] != b'\n'))
+}
+
+/// Read one byte at `offset` without moving the append cursor's semantics:
+/// a positional read on unix (one syscall per open, on the ingest hot path),
+/// seek + read elsewhere.
+#[cfg(unix)]
+fn read_byte_at(file: &mut File, offset: u64, buf: &mut [u8; 1]) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
+}
+
+#[cfg(not(unix))]
+fn read_byte_at(file: &mut File, offset: u64, buf: &mut [u8; 1]) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    file.seek(SeekFrom::Start(offset))?;
+    file.read_exact(buf)
+}
+
+/// Serialize one record as a JSONL line, starting on a fresh line when the
+/// file was found to end mid-line. One `write_all` per record.
+fn jsonl_line<T: Serialize>(record: &T, mid_line: &mut bool) -> Result<String, StoreError> {
+    let body = serde_json::to_string(record)?;
+    let mut line = String::with_capacity(body.len() + 2);
+    if std::mem::take(mid_line) {
+        line.push('\n');
+    }
+    line.push_str(&body);
+    line.push('\n');
+    Ok(line)
 }
 
 impl SessionWriter {
     /// Append one event as a single JSONL line and flush it to the OS.
     pub fn append(&mut self, event: &AgentEvent) -> Result<(), StoreError> {
         // Compact form guarantees a single line per event.
-        let mut line = serde_json::to_string(event)?;
-        line.push('\n');
+        let line = jsonl_line(event, &mut self.events_mid_line)?;
         self.file
             .write_all(line.as_bytes())
             .map_err(|e| StoreError::io(&self.events_path, e))?;
@@ -542,8 +589,7 @@ impl SessionWriter {
     /// verbatim payload lives in [`RawRecord::raw`]; serde escaping keeps it on
     /// one physical line even if the original payload spanned several.
     pub fn append_raw(&mut self, record: &RawRecord) -> Result<(), StoreError> {
-        let mut line = serde_json::to_string(record)?;
-        line.push('\n');
+        let line = jsonl_line(record, &mut self.raw_mid_line)?;
         self.raw_file
             .write_all(line.as_bytes())
             .map_err(|e| StoreError::io(&self.raw_path, e))?;
@@ -623,6 +669,50 @@ mod tests {
         let read = store.read("sess-b").unwrap();
         assert_eq!(read.skipped_lines, 0);
         assert_eq!(read.events, vec![e1, e2]);
+    }
+
+    #[test]
+    fn torn_last_line_loses_only_the_fragment_not_the_next_record() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        let good1 = event("sess-torn", 1, EventKind::ToolCall);
+        let events_path;
+        let raw_path;
+        {
+            let mut writer = store.open("sess-torn", CREATED_TS).unwrap();
+            writer.append(&good1).unwrap();
+            events_path = writer.events_path().to_path_buf();
+            raw_path = writer.raw_path().to_path_buf();
+        }
+        // A writer killed mid-record leaves a fragment with no trailing newline.
+        for path in [&events_path, &raw_path] {
+            let mut file = OpenOptions::new().append(true).open(path).unwrap();
+            file.write_all(b"{\"v\":1,\"ts\":2,\"sess").unwrap();
+        }
+
+        let good2 = event("sess-torn", 3, EventKind::ToolResult);
+        let rec = RawRecord {
+            v: SCHEMA_VERSION,
+            ts: 3,
+            session: "sess-torn".to_string(),
+            raw_ref: "raw-1".to_string(),
+            omitted_fields: Vec::new(),
+            raw: "{}".to_string(),
+        };
+        {
+            let mut writer = store.open("sess-torn", CREATED_TS).unwrap();
+            writer.append(&good2).unwrap();
+            writer.append_raw(&rec).unwrap();
+            // Only the first record after reopening needs the separator.
+            writer.append(&good2).unwrap();
+        }
+
+        let read = store.read("sess-torn").unwrap();
+        assert_eq!(read.events, vec![good1, good2.clone(), good2]);
+        assert_eq!(read.skipped_lines, 1, "the torn fragment is counted");
+        let raw = store.read_raw("sess-torn").unwrap();
+        assert_eq!(raw.records, vec![rec]);
+        assert_eq!(raw.skipped_lines, 1);
     }
 
     #[test]

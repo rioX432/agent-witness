@@ -92,6 +92,13 @@ async fn handle_connection(
         eprintln!("agent-witness watch: read error: {e}");
         return; // no ack -> emit falls back with the payload it still holds
     }
+    if bytes.is_empty() {
+        // A zero-byte connection carries no hook: `doctor` uses it to check
+        // that the daemon accepts connections without writing anything. An
+        // `emit` with empty stdin gets no ack and records the empty input
+        // itself through the direct-write fallback, so nothing is lost.
+        return;
+    }
     let message = String::from_utf8_lossy(&bytes);
     let (payload, agent, ack) = match decode_message(&message) {
         Ok(decoded) => decoded,

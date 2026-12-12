@@ -1,0 +1,17 @@
+{
+  "scenario": "compat-claude-unknown-hook",
+  "provenance": "synthetic",
+  "description": "Hand-written compatibility fixture derived from the hooks reference; not recorded from a live session. A documented but unmapped hook (PreCompact) and an unrelated Notification (auth_success).",
+  "hook_payload_schema": 1,
+  "contract_source": "https://code.claude.com/docs/en/hooks",
+  "contract_verified_on": "2026-12-11",
+  "sanitized_by": "Hand-authored placeholders; verified by fixtures_lint.rs.",
+  "event_count": 4,
+  "event_sequence": [
+    "SessionStart(source=startup)",
+    "PreCompact",
+    "Notification",
+    "Stop"
+  ],
+  "notes": "PreCompact is recorded as an error event with the unmapped name; auth_success is recorded and does not change the session state. Text, commands and ids are synthetic."
+}

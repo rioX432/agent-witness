@@ -18,8 +18,8 @@
 //! v0.1 ships exactly two exporters: [`MarkdownExporter`] and [`JsonExporter`].
 
 use agent_witness_core::{
-    session_agent, AgentBasis, AgentEvent, AgentIdentity, AgentName, Attribution, SessionRead,
-    Source,
+    session_agent, session_gaps, AgentBasis, AgentEvent, AgentIdentity, AgentName, Attribution,
+    RecordingGaps, SessionRead, Source,
 };
 use anyhow::Result;
 use serde::Serialize;
@@ -69,6 +69,9 @@ pub struct SessionReport {
     pub commands: Vec<CommandRun>,
     /// One condensed row per timeline entry (calls paired with their results).
     pub timeline: Vec<TimelineDigestEntry>,
+    /// What the record says is missing or doubtful (#97). Always present in
+    /// JSON; empty means none of the listed gaps was found, not full capture.
+    pub recording_gaps: RecordingGaps,
     /// Observation-scope disclaimer lines (always present; ADR-0002).
     pub disclaimer: Vec<String>,
 }
@@ -190,6 +193,7 @@ pub fn build_report(
         touched_files,
         commands,
         timeline,
+        recording_gaps: session_gaps(&read.events),
         disclaimer: agent_disclaimer(read.skipped_lines, &scope_agent),
     }
 }
@@ -413,6 +417,7 @@ fn render_markdown(report: &SessionReport) -> String {
     render_touched_files(&mut out, &report.touched_files);
     render_commands(&mut out, &report.commands);
     render_timeline(&mut out, &report.timeline);
+    render_recording_gaps(&mut out, &report.recording_gaps);
     render_scope(&mut out, &report.disclaimer);
 
     out
@@ -639,6 +644,71 @@ fn render_timeline(out: &mut String, timeline: &[TimelineDigestEntry]) {
             ),
         );
     }
+    push_line(out, "");
+}
+
+/// Recording gaps the timeline does not already make visible (#97). Rendered
+/// only when an input error, a possible duplicate, an unresolved trailing wait
+/// or a hook-less session is present; tool calls without a result are already
+/// marked `no-result` in the timeline, so they alone add no section.
+fn render_recording_gaps(out: &mut String, gaps: &RecordingGaps) {
+    let shown = gaps.error_events > 0
+        || gaps.possible_duplicate_deliveries > 0
+        || gaps.unresolved_wait_at_end.is_some()
+        || gaps.no_hook_events;
+    if !shown {
+        return;
+    }
+    push_line(out, "## Recording gaps");
+    push_line(out, "");
+    if gaps.no_hook_events {
+        push_line(
+            out,
+            "- No hook events were recorded for this session; only transcript-derived events exist.",
+        );
+    }
+    if gaps.error_events > 0 {
+        push_line(
+            out,
+            &format!(
+                "- {} hook input(s) could not be normalized and are recorded as `error` events.",
+                gaps.error_events
+            ),
+        );
+    }
+    if gaps.tool_calls_without_result > 0 {
+        push_line(
+            out,
+            &format!(
+                "- {} tool call(s) have no recorded result or failure (missing, not failed).",
+                gaps.tool_calls_without_result
+            ),
+        );
+    }
+    if gaps.possible_duplicate_deliveries > 0 {
+        push_line(
+            out,
+            &format!(
+                "- {} tool hook event(s) were recorded more than once with the same `tool_use_id` \
+                 (possible duplicate delivery).",
+                gaps.possible_duplicate_deliveries
+            ),
+        );
+    }
+    if let Some(state) = gaps.unresolved_wait_at_end {
+        push_line(
+            out,
+            &format!(
+                "- The last activity signal is a wait (`{}`) with nothing recorded after it; \
+                 whether it was answered, or the session ended, is not recorded.",
+                state.label()
+            ),
+        );
+    }
+    push_line(
+        out,
+        "- `agent-witness doctor` checks hook configuration, ingest mode and input errors.",
+    );
     push_line(out, "");
 }
 
@@ -927,6 +997,59 @@ mod tests {
         )];
         let report = build_report("s", &read_with(events, 0), None);
         assert_eq!(report.commands[0].command, "echo a echo b");
+    }
+
+    #[test]
+    fn recording_gaps_section_appears_only_for_gaps_the_timeline_does_not_show() {
+        let unresolved = read_with(
+            vec![
+                ev(
+                    1,
+                    EventKind::ToolCall,
+                    json!({"tool_use_id": "a", "tool_name": "Bash"}),
+                ),
+                ev(
+                    2,
+                    EventKind::Error,
+                    json!({"error": "unmapped hook event `X`"}),
+                ),
+                ev(
+                    3,
+                    EventKind::PermissionRequest,
+                    json!({"tool_name": "Bash"}),
+                ),
+            ],
+            0,
+        );
+        let report = build_report("s", &unresolved, None);
+        assert_eq!(report.recording_gaps.error_events, 1);
+        assert_eq!(report.recording_gaps.tool_calls_without_result, 1);
+        let md = MarkdownExporter.export(&report).unwrap();
+        assert!(md.contains("## Recording gaps"));
+        assert!(md.contains("1 hook input(s) could not be normalized"));
+        assert!(md.contains("missing, not failed"));
+        assert!(md.contains("whether it was answered, or the session ended, is not recorded"));
+        let json: Value = serde_json::from_str(&JsonExporter.export(&report).unwrap()).unwrap();
+        assert_eq!(json["recording_gaps"]["error_events"], 1);
+        assert_eq!(
+            json["recording_gaps"]["unresolved_wait_at_end"],
+            "waiting:permission"
+        );
+
+        // A lone missing result is already visible as `no-result`: no section.
+        let missing_only = read_with(
+            vec![ev(
+                1,
+                EventKind::ToolCall,
+                json!({"tool_use_id": "a", "tool_name": "Bash"}),
+            )],
+            0,
+        );
+        let report = build_report("s", &missing_only, None);
+        let md = MarkdownExporter.export(&report).unwrap();
+        assert!(!md.contains("## Recording gaps"));
+        let json: Value = serde_json::from_str(&JsonExporter.export(&report).unwrap()).unwrap();
+        assert_eq!(json["recording_gaps"]["tool_calls_without_result"], 1);
     }
 
     #[test]

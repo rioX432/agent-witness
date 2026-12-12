@@ -439,3 +439,46 @@ fn codex_fixture_pairs_both_commands_without_structured_exit_status() {
     .unwrap();
     assert_eq!(provenance["provenance"], "synthetic");
 }
+
+/// Compatibility fixtures (#97) are hand-written from the hooks references,
+/// never captures: each one must say so, and name its contract and the date it
+/// was checked against.
+#[test]
+fn compat_fixtures_are_explicitly_synthetic_and_doc_derived() {
+    let compat: Vec<_> = scenario_files()
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("compat-"))
+        .collect();
+    assert!(
+        compat.len() >= 14,
+        "expected the compat matrix, got {compat:?}"
+    );
+    for (scenario, hooks) in compat {
+        let dir = hooks.parent().unwrap();
+        let provenance: Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("provenance.json")).unwrap())
+                .unwrap();
+        assert_eq!(provenance["scenario"], scenario.as_str());
+        assert_eq!(provenance["provenance"], "synthetic", "{scenario}");
+        let expected_source = if scenario.starts_with("compat-claude-") {
+            "https://code.claude.com/docs/en/hooks"
+        } else {
+            assert!(scenario.starts_with("compat-codex-"), "{scenario}");
+            "https://learn.chatgpt.com/docs/hooks"
+        };
+        assert_eq!(provenance["contract_source"], expected_source, "{scenario}");
+        assert!(provenance["contract_verified_on"].is_string(), "{scenario}");
+        assert!(provenance.get("captured_with").is_none(), "{scenario}");
+        assert!(provenance.get("captured_on").is_none(), "{scenario}");
+        let lines = load_lines(&hooks);
+        assert_eq!(
+            provenance["event_count"].as_u64().unwrap() as usize,
+            lines.len(),
+            "{scenario}"
+        );
+        for line in lines {
+            let obj: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(obj["session_id"], scenario.as_str(), "{scenario}");
+        }
+    }
+}

@@ -44,10 +44,37 @@ pub(crate) fn decode_message(message: &str) -> Result<(String, Option<AgentIdent
     }
 }
 
-/// How long `emit` waits for the daemon's ack before falling back. Claude Code
-/// applies its own hook timeout on top; this keeps a wedged daemon from
-/// stalling the agent for that long.
-const ACK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Upper bound on the whole daemon exchange (connect, send, ack) before `emit`
+/// falls back to writing the store itself. The agent applies its own hook
+/// timeout on top (600 s by default for most Claude Code and Codex hooks);
+/// this keeps a wedged daemon from stalling the agent for that long.
+const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Forward deadline for hooks whose documented time budget is short:
+/// Claude Code gives `SessionEnd` hooks a shared 1.5 s budget, and Codex gives
+/// `SessionEnd` and `Interrupt` 1 s by default (docs checked 2026-12-11). The
+/// fallback write must still fit inside that budget after a stalled daemon.
+const SHORT_BUDGET_FORWARD_DEADLINE: Duration = Duration::from_millis(250);
+
+/// Hook events whose agents document a short default timeout.
+const SHORT_BUDGET_HOOKS: &[&str] = &["SessionEnd", "Interrupt"];
+
+/// The forward deadline for one payload, chosen by its `hook_event_name`.
+/// Unparseable payloads get the normal deadline.
+pub fn forward_deadline_for(payload: &str) -> Duration {
+    let short = serde_json::from_str::<serde_json::Value>(payload)
+        .ok()
+        .and_then(|hook| {
+            agent_witness_core::hooks::hook_event_name_of(&hook)
+                .map(|name| SHORT_BUDGET_HOOKS.contains(&name))
+        })
+        .unwrap_or(false);
+    if short {
+        SHORT_BUDGET_FORWARD_DEADLINE
+    } else {
+        FORWARD_DEADLINE
+    }
+}
 
 /// Which path a payload took — surfaced for tests and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +123,16 @@ pub async fn run_emit_with_agent(
         ),
         None => (payload.clone(), ACK_BYTE),
     };
-    match forward(socket, &message, ack).await {
+    let deadline = forward_deadline_for(&payload);
+    let forwarded = tokio::time::timeout(deadline, forward(socket, &message, ack))
+        .await
+        .unwrap_or_else(|_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "daemon exchange exceeded the forward deadline",
+            ))
+        });
+    match forwarded {
         Ok(()) => Ok(EmitOutcome::Forwarded),
         Err(_) => {
             fallback(sessions_root, &payload, transcript_enabled, agent)?;
@@ -106,7 +142,9 @@ pub async fn run_emit_with_agent(
 }
 
 /// Send the payload and wait for the persistence ack. Any error means the
-/// daemon did not confirm the record.
+/// daemon did not confirm the record. The caller bounds the whole exchange
+/// with a deadline: a daemon that accepts but never reads would otherwise
+/// block `write_all` on a large payload indefinitely.
 async fn forward(socket: &Path, payload: &str, expected_ack: u8) -> std::io::Result<()> {
     let mut stream = UnixStream::connect(socket).await?;
     stream.write_all(payload.as_bytes()).await?;
@@ -114,9 +152,7 @@ async fn forward(socket: &Path, payload: &str, expected_ack: u8) -> std::io::Res
     stream.shutdown().await?;
 
     let mut ack = [0u8; 1];
-    let read = tokio::time::timeout(ACK_TIMEOUT, stream.read(&mut ack))
-        .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "ack timeout"))??;
+    let read = stream.read(&mut ack).await?;
     if read == 1 && ack[0] == expected_ack {
         Ok(())
     } else {
@@ -168,6 +204,25 @@ mod tests {
             (payload.to_string(), Some(agent), IDENTIFIED_ACK_BYTE)
         );
         assert_ne!(IDENTIFIED_ACK_BYTE, ACK_BYTE);
+    }
+
+    #[test]
+    fn short_budget_hooks_get_the_short_forward_deadline() {
+        for name in SHORT_BUDGET_HOOKS {
+            let payload = format!(r#"{{"session_id":"s","hook_event_name":"{name}"}}"#);
+            assert_eq!(
+                forward_deadline_for(&payload),
+                SHORT_BUDGET_FORWARD_DEADLINE
+            );
+        }
+        for payload in [
+            r#"{"session_id":"s","hook_event_name":"PreToolUse"}"#,
+            "{ not json",
+            "",
+        ] {
+            assert_eq!(forward_deadline_for(payload), FORWARD_DEADLINE);
+        }
+        assert!(SHORT_BUDGET_FORWARD_DEADLINE < Duration::from_secs(1));
     }
 
     #[test]

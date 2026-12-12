@@ -333,7 +333,7 @@ fn witness_segment(stdin_json: &str, sessions_root: &Path, now_ms: i64) -> Strin
             format!(
                 "{SEG_RECORDING} {}ev {} {age} (inferred){corrupt}",
                 read.events.len(),
-                activity.state.label()
+                activity.display_label()
             )
         }
         _ => SEG_NOT_RECORDING.to_string(),

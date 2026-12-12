@@ -7,7 +7,8 @@
 
 use crate::report::agent_label;
 use agent_witness_core::{
-    session_agent, summarize, Activity, ActivityState, AgentIdentity, SessionStore,
+    session_agent, session_gaps, summarize, Activity, ActivityState, AgentIdentity, RecordingGaps,
+    SessionStore,
 };
 use anyhow::Result;
 
@@ -32,6 +33,10 @@ pub struct LsRow {
     pub duration_ms: Option<i64>,
     /// Corrupted/unparseable lines skipped while reading (honesty surface).
     pub corrupt: usize,
+    /// What the record says is missing or doubtful (#97). Always present in
+    /// JSON; an empty value means none of the listed gaps was found, not that
+    /// capture was complete.
+    pub recording_gaps: RecordingGaps,
 }
 
 /// Column headers, in display order.
@@ -81,6 +86,7 @@ pub fn collect_rows(store: &SessionStore, now_ms: i64, window_ms: i64) -> Result
             tools: summary.tool_calls,
             duration_ms,
             corrupt: read.skipped_lines,
+            recording_gaps: session_gaps(&read.events),
         });
     }
     // Most-recent-first (by start), so the freshest session tops the list; a
@@ -125,7 +131,7 @@ pub fn render_table(rows: &[LsRow]) -> String {
             [
                 r.session_id.clone(),
                 agent_label(&r.agent),
-                r.activity.state.label().to_string(),
+                r.activity.display_label(),
                 r.activity
                     .age_ms
                     .map(format_duration_ms)
@@ -155,7 +161,32 @@ pub fn render_table(rows: &[LsRow]) -> String {
     for row in &cells {
         push_row(&mut out, row, &widths);
     }
+    push_gap_footer(&mut out, rows);
     out
+}
+
+/// Disclose recording gaps and stale waits below the table (#97); printed only
+/// when a listed session has one, so a clean table stays unchanged.
+fn push_gap_footer(out: &mut String, rows: &[LsRow]) {
+    let with_gaps = rows.iter().filter(|r| !r.recording_gaps.is_empty()).count();
+    let stale = rows
+        .iter()
+        .filter(|r| r.activity.stale_wait.is_some())
+        .count();
+    if stale > 0 {
+        out.push_str(&format!(
+            "\n{stale} session(s) show stale_wait (inferred): a wait signal and no event since for \
+             over {}. Not reported as ended; the process state is unknown.\n",
+            format_duration_ms(agent_witness_core::DEFAULT_STALE_WAIT_MS)
+        ));
+    }
+    if with_gaps > 0 {
+        out.push_str(&format!(
+            "\n{with_gaps} session(s) have recording gaps (tool calls without a result, input \
+             errors, possible duplicates or unresolved waits). \
+             `agent-witness ls --json` lists them; `agent-witness doctor` checks capture health.\n"
+        ));
+    }
 }
 
 /// Render the default `ls` view. Unless `show_all`, sessions with no tool
@@ -240,12 +271,14 @@ mod tests {
                 since_ms: Some(CREATED),
                 age_ms: Some(NOW - CREATED),
                 attribution: agent_witness_core::Attribution::Inferred,
+                stale_wait: None,
             },
             started_ms: Some(CREATED),
             events: 3,
             tools: 1,
             duration_ms: Some(142),
             corrupt: 0,
+            recording_gaps: RecordingGaps::default(),
         }
     }
 
@@ -397,6 +430,47 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|r| r.session_id.as_str()).collect();
         // Newest start first; equal starts break by id ascending.
         assert_eq!(ids, vec!["dup1", "dup2", "ccc", "bbb", "aaa"]);
+    }
+
+    #[test]
+    fn stale_wait_and_recording_gaps_are_labelled_in_table_and_json() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        let wait_ts = NOW - agent_witness_core::DEFAULT_STALE_WAIT_MS - 1;
+        let mut w = store.open("stale", wait_ts).unwrap();
+        // A tool call with no result, then a permission wait and silence.
+        w.append(&event(wait_ts - 1, EventKind::ToolCall)).unwrap();
+        w.append(&event(wait_ts, EventKind::PermissionRequest))
+            .unwrap();
+        drop(w);
+
+        let rows = collect_rows(&store, NOW, DEFAULT_LIVE_WINDOW_MS).unwrap();
+        // Silence never ends the session: still waiting and live, labelled stale.
+        assert_eq!(rows[0].activity.state, ActivityState::WaitingPermission);
+        assert!(rows[0].live);
+        assert!(rows[0].activity.stale_wait.is_some());
+        let gaps = &rows[0].recording_gaps;
+        assert_eq!(gaps.tool_calls_without_result, 1);
+        assert_eq!(
+            gaps.unresolved_wait_at_end,
+            Some(ActivityState::WaitingPermission)
+        );
+
+        let text = render_table(&rows);
+        assert!(text.contains("stale_wait:permission"));
+        assert!(text.contains("stale_wait (inferred)"));
+        assert!(text.contains("Not reported as ended"));
+        assert!(text.contains("1 session(s) have recording gaps"));
+        let json = serde_json::to_value(&rows).unwrap();
+        assert_eq!(json[0]["activity"]["state"], "waiting:permission");
+        assert_eq!(json[0]["activity"]["stale_wait"]["attribution"], "inferred");
+        assert_eq!(json[0]["recording_gaps"]["tool_calls_without_result"], 1);
+        assert_eq!(
+            json[0]["recording_gaps"]["unresolved_wait_at_end"],
+            "waiting:permission"
+        );
+        // A clean table carries no footer.
+        assert!(!render_table(&[row("clean", false)]).contains("recording gaps"));
     }
 
     /// A row with no tool activity (the empty-stub shape hidden by default).

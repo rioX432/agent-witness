@@ -1,0 +1,690 @@
+{
+  "doctor_schema": 1,
+  "agent_witness_version": "0.0.8",
+  "generated_at_ms": 1797067744632,
+  "docs_checked_on": "2026-12-11",
+  "store": {
+    "sessions_root": "/home/user/.agent-witness/sessions",
+    "exists": true,
+    "sessions": 1
+  },
+  "ingest": {
+    "socket": "/home/user/.agent-witness/witness.sock",
+    "socket_state": "absent",
+    "mode": "direct_write"
+  },
+  "emit_executable": {
+    "found_on_path": false,
+    "path": null
+  },
+  "agents": [
+    {
+      "agent": "claude-code",
+      "config_files": [
+        {
+          "path": "/home/user/.claude/settings.json",
+          "scope": "user",
+          "status": "read",
+          "events": [
+            "Notification",
+            "PermissionDenied",
+            "PermissionRequest",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "PreToolUse",
+            "SessionEnd",
+            "SessionStart",
+            "Stop",
+            "SubagentStart",
+            "SubagentStop",
+            "UserPromptSubmit"
+          ],
+          "without_agent_flag": [],
+          "other_agent_flag": [],
+          "hooks_disabled": false
+        },
+        {
+          "path": "/home/user/project/.claude/settings.json",
+          "scope": "project",
+          "status": "missing",
+          "events": [],
+          "without_agent_flag": [],
+          "other_agent_flag": [],
+          "hooks_disabled": false
+        },
+        {
+          "path": "/home/user/project/.claude/settings.local.json",
+          "scope": "project_local",
+          "status": "missing",
+          "events": [],
+          "without_agent_flag": [],
+          "other_agent_flag": [],
+          "hooks_disabled": false
+        }
+      ],
+      "writer_version": null,
+      "writer_version_note": "init does not record which agent-witness version wrote the hook entries",
+      "observed": {
+        "events": 4,
+        "last_event": {
+          "ts_ms": 1797067744629,
+          "session_id": "sample-a",
+          "kind": "error"
+        },
+        "by_event": {
+          "PermissionRequest": 1,
+          "PreToolUse": 1,
+          "SessionStart": 1
+        }
+      },
+      "inferred_identity_events": 0,
+      "coverage": [
+        {
+          "event": "ConfigChange",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "CwdChanged",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "DirectoryAdded",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "Elicitation",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "ElicitationResult",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "FileChanged",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "InstructionsLoaded",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "Interrupt",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` does not register this event"
+        },
+        {
+          "event": "MessageDisplay",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "Notification",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "PermissionDenied",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "PermissionRequest",
+          "state": "observed",
+          "observed": 1,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "at least one event recorded for this agent"
+        },
+        {
+          "event": "PostCompact",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PostModelSwitch",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PostToolBatch",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PostToolUse",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "PostToolUseFailure",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "PreCompact",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PreModelSwitch",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PreSkillShellCommand",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PreToolUse",
+          "state": "observed",
+          "observed": 1,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "at least one event recorded for this agent"
+        },
+        {
+          "event": "SessionEnd",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "SessionStart",
+          "state": "observed",
+          "observed": 1,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "at least one event recorded for this agent"
+        },
+        {
+          "event": "Setup",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "Stop",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "StopFailure",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "SubagentStart",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "SubagentStop",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "TaskCompleted",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "TaskCreated",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "TeammateIdle",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "UserPromptExpansion",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "UserPromptSubmit",
+          "state": "not_observed",
+          "observed": 0,
+          "configured": true,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "configured, but no event recorded for this agent yet"
+        },
+        {
+          "event": "WorktreeCreate",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "WorktreeRemove",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        }
+      ],
+      "coverage_counts": {
+        "applicable_events": 13,
+        "observed": 3,
+        "not_observed": 9,
+        "not_configured": 1,
+        "unknown": 0,
+        "unsupported": 22
+      }
+    },
+    {
+      "agent": "codex",
+      "config_files": [
+        {
+          "path": "/home/user/.codex/hooks.json",
+          "scope": "user",
+          "status": "missing",
+          "events": [],
+          "without_agent_flag": [],
+          "other_agent_flag": [],
+          "hooks_disabled": false
+        },
+        {
+          "path": "/home/user/project/.codex/hooks.json",
+          "scope": "project",
+          "status": "missing",
+          "events": [],
+          "without_agent_flag": [],
+          "other_agent_flag": [],
+          "hooks_disabled": false
+        }
+      ],
+      "writer_version": null,
+      "writer_version_note": "init does not record which agent-witness version wrote the hook entries",
+      "observed": {
+        "events": 0,
+        "last_event": null,
+        "by_event": {}
+      },
+      "inferred_identity_events": 0,
+      "coverage": [
+        {
+          "event": "Interrupt",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "Notification",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": false,
+          "mapped_by_agent_witness": true,
+          "reason": "not a documented hook event for this agent"
+        },
+        {
+          "event": "PermissionDenied",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": false,
+          "mapped_by_agent_witness": true,
+          "reason": "not a documented hook event for this agent"
+        },
+        {
+          "event": "PermissionRequest",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "PostCompact",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PostModelRequest",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PostToolUse",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "PostToolUseFailure",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": false,
+          "mapped_by_agent_witness": true,
+          "reason": "not a documented hook event for this agent"
+        },
+        {
+          "event": "PreCompact",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PreModelRequest",
+          "state": "unsupported",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": false,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": false,
+          "reason": "agent-witness does not map this hook event; it would be recorded as an unmapped error"
+        },
+        {
+          "event": "PreToolUse",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "SessionEnd",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "SessionStart",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "Stop",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "SubagentStart",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "SubagentStop",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        },
+        {
+          "event": "UserPromptSubmit",
+          "state": "not_configured",
+          "observed": 0,
+          "configured": false,
+          "managed_by_init": true,
+          "documented_by_agent": true,
+          "mapped_by_agent_witness": true,
+          "reason": "no agent-witness handler registered; `init` registers it"
+        }
+      ],
+      "coverage_counts": {
+        "applicable_events": 10,
+        "observed": 0,
+        "not_observed": 0,
+        "not_configured": 10,
+        "unknown": 0,
+        "unsupported": 7
+      }
+    }
+  ],
+  "unattributed": {
+    "events": 0,
+    "last_event": null,
+    "by_event": {}
+  },
+  "last_event": {
+    "ts_ms": 1797067744629,
+    "session_id": "sample-a",
+    "kind": "error"
+  },
+  "input_errors": {
+    "malformed_json": 0,
+    "not_an_object": 0,
+    "missing_field": 0,
+    "invalid_session_id": 0,
+    "unmapped_hook_events": {
+      "PreCompact": 1
+    }
+  },
+  "corrupt_lines": {
+    "events_lines": 0,
+    "raw_lines": 0,
+    "sessions_affected": 0
+  },
+  "sessions": {
+    "stale_wait_threshold_ms": 1800000,
+    "stale_wait": [],
+    "sessions_with_tool_calls_without_result": 1,
+    "tool_calls_without_result": 1,
+    "possible_duplicate_deliveries": 0,
+    "sessions_without_hook_events": 0
+  },
+  "remediation": [
+    "`agent-witness` was not found on this shell's PATH; hooks run `agent-witness emit` and fail to start without it. Install it or put it on the PATH the agent uses.",
+    "1 hook input(s) were recorded as `error` events (1 with an unmapped hook name). A newer agent-witness may map them; malformed input points at a broken hook command."
+  ]
+}

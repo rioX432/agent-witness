@@ -4,6 +4,7 @@
 //! - [`store`]: append-only per-session JSONL store.
 //! - [`clock`]: injectable time source (no wall-clock in pure paths).
 //! - [`hooks`]: pure normalizer from Claude Code hook payloads to [`AgentEvent`].
+//! - [`health`]: pure capture-health facts (input classes, recording gaps).
 //! - [`liveness`]: pure "is this session still running?" rule (shared by
 //!   selector `@live`, `ls --live`, and `top`).
 //! - [`receiver`]: adapter that persists raw + normalized records together.
@@ -16,6 +17,7 @@
 
 pub mod clock;
 pub mod event;
+pub mod health;
 pub mod hooks;
 pub mod liveness;
 pub mod receiver;
@@ -28,9 +30,14 @@ pub use event::{
     effective_agent, infer_agent_from_transcript, session_agent, AgentBasis, AgentEvent,
     AgentIdentity, AgentName, Attribution, EventKind, Source, CONFIDENCE_CERTAIN, SCHEMA_VERSION,
 };
-pub use hooks::{normalize, NormalizeError, FIELD_AGENT_ID, FIELD_AGENT_TYPE, UNKNOWN_SESSION};
+pub use health::{classify_raw, safe_hook_name, session_gaps, RawInputClass, RecordingGaps};
+pub use hooks::{
+    normalize, NormalizeError, FIELD_AGENT_ID, FIELD_AGENT_TYPE, MAPPED_HOOK_EVENTS,
+    UNKNOWN_SESSION,
+};
 pub use liveness::{
-    event_activity, is_live, Activity, ActivityState, LivenessInputs, DEFAULT_LIVE_WINDOW_MS,
+    event_activity, is_live, Activity, ActivityState, LivenessInputs, StaleWait,
+    DEFAULT_LIVE_WINDOW_MS, DEFAULT_STALE_WAIT_MS, STALE_WAIT_LABEL,
 };
 pub use receiver::{IngestError, Ingested, Receiver, TranscriptIngested};
 pub use selector::{
