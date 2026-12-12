@@ -11,7 +11,8 @@ use agent_witness::report::{self, JsonExporter, MarkdownExporter, SessionExporte
 use agent_witness::skill::{self, SkillOutcome, SkillReport};
 use agent_witness::statusline::{self, StatuslineOutcome, StatuslineReport};
 use agent_witness::{
-    capture, digest, emit, export, inventory, ls, paths, pick, prune, summary, top, tui, watch,
+    capture, citations, digest, emit, export, inventory, ls, paths, pick, prune, summary, top, tui,
+    watch,
 };
 use agent_witness_core::{
     collect_summaries, resolve, AgentIdentity, AgentName, CaptureProfile, Clock, SessionStore,
@@ -64,6 +65,11 @@ enum Command {
     /// time window, grouped by project, into a factual summary (sessions,
     /// prompts, tool calls, files, commands, flags, tokens). Facts only.
     Digest(DigestArgs),
+    /// Check that every evidence citation (`aw:v1:<session>[#<ref>|@<from>/<to>]`)
+    /// in a markdown file resolves in the local store. Read-only; existence
+    /// only, never whether the cited sentence is true. Exit 0: all resolve;
+    /// 1: at least one does not; 2: the check could not run.
+    CheckCitations(CheckCitationsArgs),
     /// Claude Code statusLine command: read the statusline JSON on stdin and
     /// print a one-line recording segment for the current session (install it
     /// with `init --statusline`).
@@ -140,6 +146,16 @@ struct ExportArgs {
     /// final messages and secrets; inspect before sharing.
     #[arg(long)]
     full: bool,
+}
+
+/// Arguments for `agent-witness check-citations`.
+#[derive(Debug, Args)]
+struct CheckCitationsArgs {
+    /// Markdown (or any text) file whose citations to check.
+    file: std::path::PathBuf,
+    /// Emit machine-readable JSON instead of text (same data).
+    #[arg(long)]
+    json: bool,
 }
 
 /// Arguments for `agent-witness statusline`.
@@ -338,6 +354,19 @@ async fn main() -> Result<()> {
                     statusline::run_statusline_install(&path, args.remove, &SystemClock)?;
                 report_statusline(&path, &sl_report);
             }
+        }
+        Command::CheckCitations(args) => {
+            // Exit codes are a documented contract (0 / 1 / 2), so failures to
+            // run must not fall through to anyhow's generic exit status 1,
+            // which would read as "a citation did not resolve".
+            let code = match run_check_citations(&args) {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("agent-witness check-citations: {error:#}");
+                    citations::EXIT_ERROR
+                }
+            };
+            std::process::exit(code);
         }
         Command::Statusline(args) => {
             let paths = paths::resolve()?;
@@ -619,6 +648,25 @@ fn run_prune(args: &PruneArgs) -> Result<()> {
         anyhow::bail!("some sessions could not be deleted; see above");
     }
     Ok(())
+}
+
+/// Run `check-citations`, printing the result and returning its exit code.
+fn run_check_citations(args: &CheckCitationsArgs) -> Result<i32> {
+    let bytes = std::fs::read(&args.file)
+        .with_context(|| format!("cannot read {}", args.file.display()))?;
+    let markdown = String::from_utf8_lossy(&bytes);
+    let paths = paths::resolve()?;
+    let store = SessionStore::new(&paths.sessions_root);
+    let report = citations::check(&store, &args.file.display().to_string(), &markdown)?;
+    let rendered = if args.json {
+        citations::to_json(&report)?
+    } else {
+        citations::to_text(&report)
+    };
+    print!("{rendered}");
+    // `process::exit` skips destructors, so flush before the caller exits.
+    std::io::Write::flush(&mut std::io::stdout())?;
+    Ok(report.exit_code())
 }
 
 /// Refuse to start a fullscreen TUI without an interactive terminal.

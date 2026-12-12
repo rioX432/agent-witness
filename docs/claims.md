@@ -67,6 +67,18 @@ live session; real, version-pinned captures are tracked in #97.
 | Worktrees and subdirectories group under their repository, and same-named repositories stay separate. | tested: `crates/agent-witness/src/digest.rs::worktrees_and_subdirectories_group_under_their_repository`, `crates/agent-witness/src/digest.rs::repositories_with_the_same_basename_stay_separate`, `crates/agent-witness/src/repo.rs::git_worktrees_resolve_to_their_owning_repo_as_separate_tasks` | Except for a Claude Code worktree path, grouping reads `.git` on disk when the digest runs and is labelled "inferred (as of now)". A moved or removed checkout groups by its recorded cwd. Branches are not recorded, so a task is a checkout, not a unit of work. |
 | The digest uses no judgment wording. | tested: `crates/agent-witness/src/digest.rs::markdown_never_uses_judgment_wording` | Fixed word list. |
 
+## Citation check
+
+| Claim | Evidence level | Boundary |
+|---|---|---|
+| `check-citations` reports `resolves` only when a session with exactly the cited id exists and, for an event, exactly one readable line carries the cited `raw_event_ref`; fabricated ids exit non-zero naming the citation. | tested: `crates/agent-witness/tests/citations_cli.rs::existing_citations_resolve_and_exit_zero`, `crates/agent-witness/tests/citations_cli.rs::fabricated_citations_exit_nonzero_and_name_the_offender`, `crates/agent-witness/tests/citations_cli.rs::session_ids_match_exactly` | Existence only. A real session or event can still be described wrongly; the check never says a claim is true or false. |
+| A reference on more than one line is `ambiguous`, a removed one is `missing_event`, and one found only on an unreadable line is `corrupt`. | tested: `crates/agent-witness/tests/citations_cli.rs::duplicate_refs_are_ambiguous`, `crates/agent-witness/tests/citations_cli.rs::removed_events_are_missing_and_unreadable_lines_are_corrupt` | The unreadable-line match is best effort (the line's `raw_event_ref` field, else the literal JSON substring). The count of unreadable lines is reported. |
+| A time range needs an explicit offset and resolves only inside the session's recorded span, so a range across local midnight is read in its stated offset. | tested: `crates/agent-witness/tests/citations_cli.rs::time_range_straddling_midnight_resolves_in_its_stated_offset`, `crates/agent-witness/src/citations.rs::parse_rejects_malformed_citations_with_reason_codes` | Bounds are widened to whole seconds. A range inside the span can contain no events. |
+| Diagnostics never print event content. | tested: `crates/agent-witness/tests/citations_cli.rs::diagnostics_never_print_event_content` | The test checks planted strings. Citation text copied from the checked file is echoed. |
+| The check writes nothing to the store. | tested: `crates/agent-witness/tests/citations_cli.rs::checking_writes_nothing_to_the_store` | None known. |
+| Every `report --json` evidence reference resolves. | tested: `crates/agent-witness/tests/citations_cli.rs::every_report_evidence_ref_resolves` | An event without a `raw_event_ref`, or a session id outside the citable character set, gets no reference. |
+| Prose without a citation is not checked, and a file with no citations passes. | limit | A routine that requires citations must check `summary.total` itself. |
+
 ## Files agent-witness edits outside its store
 
 | Claim | Evidence level | Boundary |

@@ -280,6 +280,22 @@ impl SessionStore {
         Ok(read)
     }
 
+    /// Read a session's `events.jsonl` bytes verbatim, without parsing.
+    ///
+    /// For callers that must reason about individual lines, such as the
+    /// citation checker, which tells an unreadable line apart from an absent
+    /// one. Returns `Ok(None)` when the session has no event log (never an empty
+    /// read standing in for "missing").
+    pub fn read_events_bytes(&self, session_id: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        validate_session_id(session_id)?;
+        let events_path = self.session_dir(session_id).join(EVENTS_FILE);
+        match fs::read(&events_path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(StoreError::io(&events_path, e)),
+        }
+    }
+
     /// List the ids of all stored sessions, sorted ascending.
     ///
     /// Enumerates immediate sub-directories of the sessions root whose names are
@@ -842,6 +858,27 @@ mod tests {
         let back = store.read_raw("sess-raw").unwrap();
         assert_eq!(back.skipped_lines, 0);
         assert_eq!(back.records, vec![rec]);
+    }
+
+    #[test]
+    fn read_events_bytes_is_verbatim_and_none_when_the_log_is_absent() {
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        assert_eq!(store.read_events_bytes("absent").unwrap(), None);
+        let mut writer = store.open("sess-bytes", CREATED_TS).unwrap();
+        writer
+            .append(&event("sess-bytes", 1, EventKind::Prompt))
+            .unwrap();
+        {
+            let mut raw = OpenOptions::new()
+                .append(true)
+                .open(writer.events_path())
+                .unwrap();
+            raw.write_all(b"{ torn\n").unwrap();
+        }
+        let bytes = store.read_events_bytes("sess-bytes").unwrap().unwrap();
+        assert_eq!(bytes, fs::read(writer.events_path()).unwrap());
+        assert!(store.read_events_bytes("../escape").is_err());
     }
 
     #[test]

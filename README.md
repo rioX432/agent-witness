@@ -350,6 +350,43 @@ agent layer, never the CLI (see NON-GOALS.md).
   git's `commondir`). The
   JSON keeps the old per-cwd `projects` list next to the new `repositories` list.
 
+## Checking an audit's citations: `check-citations`
+
+When an agent writes an audit (for example the
+[scheduled weekly audit](docs/recipes/scheduled-audit.md)), it can cite the
+evidence it relies on with a versioned reference. `check-citations` then checks,
+for each citation, whether that evidence exists in your local store:
+
+```text
+aw:v1:<session-id>                          a whole session
+aw:v1:<session-id>#raw-12                   one event, by its raw_event_ref
+aw:v1:<session-id>#raw-3..raw-9             an explicit event range
+aw:v1:<session-id>@2026-12-01T23:50:00+09:00/2026-12-02T00:20:00+09:00
+```
+
+```bash
+agent-witness check-citations audit.md          # one line per citation
+agent-witness check-citations audit.md --json   # same data, machine-readable
+```
+
+Session ids are full ids, never prefixes. `report --json` gives each session's
+`session_ref` and each timeline row's `evidence_ref`, ready to cite. A time range
+needs an explicit offset (`Z` or `+09:00`) and resolves when it falls inside the
+session's recorded span. Each citation gets one status: `resolves`,
+`missing_session`, `missing_event`, `out_of_range`, `ambiguous`, `corrupt` or
+`malformed`. Exit code `0` means every citation resolves (or there are none), `1`
+means at least one does not, and `2` means the check could not run. The check is
+read-only and never prints event content.
+
+Citations inside fenced code blocks (```` ``` ```` or `~~~`) are not checked, so
+check output pasted into the report inside a fence is not counted again; inline
+code such as `` `aw:v1:<id>` `` is checked. A citation glued to an ASCII word
+(`IDaw:v1:<id>`) is reported as `malformed` rather than skipped.
+
+It checks existence only. A resolving citation does not make the sentence citing
+it true, and prose without a citation is not checked. See
+[ADR-0008](docs/adr/0008-citation-references.md).
+
 ## Install
 
 ```bash

@@ -77,6 +77,7 @@ crates/
     src/pick.rs         # interactive session picker (show --pick)
     src/report.rs       # SessionExporter trait + Markdown/JSON exporters
     src/claim.rs        # claim-vs-reality panel: final message beside recorded facts (ADR-0005)
+    src/citations.rs    # check-citations: aw:v1: evidence references, existence check (ADR-0008)
     src/testcmd.rs      # pure test/build/lint command classifier (flags.rs-style)
     src/repo.rs         # digest repository/task resolution: worktree path rule, .git read at digest time
 tests/fixtures/       # sanitized real-session hook/transcript JSONL (golden inputs)
@@ -122,6 +123,7 @@ runs exactly the same gate.
 | [0004](docs/adr/0004-distribution-cargo-dist.md) | Distribution via dist (cargo-dist): shell / Homebrew / binstall from one config |
 | [0005](docs/adr/0005-claim-vs-reality-verification.md) | Claim-vs-reality: claim-aware presentation, never claim extraction — evidence beside the final message, no truth verdict (proposed) |
 | [0007](docs/adr/0007-capture-profiles-retention-export.md) | Capture profiles (`full` default, opt-in `minimal`), owner-only new files, deliberate prune, minimized export; threat model (proposed) |
+| [0008](docs/adr/0008-citation-references.md) | Versioned `aw:v1:` evidence references (full session id + `raw_event_ref`) and a read-only citation existence check (proposed) |
 
 ## Proposed evolution (not implemented)
 
