@@ -17,6 +17,7 @@ pub mod ls;
 pub mod paths;
 pub mod pick;
 pub mod project;
+pub mod repo;
 pub mod report;
 pub mod skill;
 pub mod statusline;
