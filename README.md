@@ -60,7 +60,7 @@ agent-witness top                 # htop-like live view of every running session
 
 - Observation only — this is not a sandbox and not a security boundary (see SECURITY.md)
 - Every event is labeled `direct | observed | inferred` — we record what we saw, not what we guess
-- Planned interop: export to Cursor's agent-trace format
+- Interop (experimental): `export --format otlp-json` writes an offline OpenTelemetry traces file; Agent Trace line attribution is not supported ([mapping](docs/interop/otel-mapping.md))
 
 ## Ask your agent: the `/witness` skill
 
@@ -186,6 +186,7 @@ agent-witness prune                    # disk usage (raw / events / sidecars)
 agent-witness prune --older-than 30d   # dry run: what would be deleted, bytes reclaimed
 agent-witness prune --older-than 30d --yes   # actually delete
 agent-witness export @last > s.json    # content-minimized JSON; --full opts in to everything
+agent-witness export @last --format otlp-json > s.otlp.jsonl   # OpenTelemetry traces (OTLP/JSON line)
 ```
 
 - **Capture profiles.** `full` (the default, unchanged behavior) stores hook
@@ -203,6 +204,17 @@ agent-witness export @last > s.json    # content-minimized JSON; --full opts in 
   session that looks active and only deletes with `--yes`.
 - **Sharing.** `export` writes to stdout and uploads nothing. `report` of a
   `full` session still shows commands, prompts and the final message.
+- **OpenTelemetry (experimental).** `export --format otlp-json` prints one
+  OTLP/JSON traces line (OTLP file-exporter format): a session span,
+  `execute_tool` spans paired by `tool_use_id`, and `invoke_agent` spans for
+  recorded subagents, nested only where the hook carried the worker's
+  `agent_id`. No model spans, tokens or unrecorded durations; an unobserved
+  result stays `UNSET` with `aw.outcome=unknown`. Ids are deterministic, so a
+  re-export deduplicates. The default carries ids and names only (not even
+  paths); `--full` adds tool arguments and results. There is no network
+  exporter. Mapping, pinned spec versions and what is lost:
+  [docs/interop/otel-mapping.md](docs/interop/otel-mapping.md),
+  [ADR-0011](docs/adr/0011-otel-interop-export-first.md).
 
 Minimization is an allowlist, not a secret scanner, and not a guarantee: kept
 paths can still be sensitive, and anything running as your user can read or

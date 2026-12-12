@@ -78,6 +78,7 @@ crates/
     src/capture.rs      # capture-profile config: env > ~/.agent-witness/config.json > default full
     src/prune.rs        # disk usage, dry-run selection, confirmed deletion (never sessions inferred active)
     src/export.rs       # explicit session export, minimized by default
+    src/otlp.rs         # export --format otlp-json: OTLP/JSON traces, deterministic ids (ADR-0011)
     src/watch.rs        # unix socket server daemon
     src/ls.rs           # session table (+ --live filter, STATE column)
     src/doctor.rs       # read-only capture-health check (hook config, store, socket probe, coverage)
@@ -135,6 +136,7 @@ runs exactly the same gate.
 | [0007](docs/adr/0007-capture-profiles-retention-export.md) | Capture profiles (`full` default, opt-in `minimal`), owner-only new files, deliberate prune, minimized export; threat model (proposed) |
 | [0008](docs/adr/0008-citation-references.md) | Versioned `aw:v1:` evidence references (full session id + `raw_event_ref`) and a read-only citation existence check (proposed) |
 | [0010](docs/adr/0010-task-run-lineage.md) | Declared `task_context` v1 (env opt-in or `tasks bind`) in a per-session sidecar; read-only `tasks` view keeping declared / observed / inferred apart (proposed) |
+| [0011](docs/adr/0011-otel-interop-export-first.md) | OpenTelemetry interop: offline OTLP/JSON export first; no import, no production exporter, no Agent Trace export yet (proposed) |
 
 ## Proposed evolution (not implemented)
 

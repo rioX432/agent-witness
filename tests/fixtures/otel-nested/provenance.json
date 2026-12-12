@@ -1,0 +1,29 @@
+{
+  "scenario": "otel-nested",
+  "provenance": "synthetic",
+  "description": "Hand-written, doc-derived trace-shape fixture for the OTLP export spike (issue #101): one worker with a completed, an unobserved and a failed tool call, a second worker whose stop was never recorded, and an unpaired main-agent call. Not recorded from a live session.",
+  "hook_payload_schema": 1,
+  "contract_source": "https://code.claude.com/docs/en/hooks#subagentstop",
+  "contract_verified_on": "2026-12-12",
+  "sanitized_by": "Hand-authored with fixture placeholders; checked by fixtures_lint.rs.",
+  "event_count": 16,
+  "event_sequence": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse(Agent toolu_0001)",
+    "SubagentStart(agent-0001)",
+    "PreToolUse(agent-0001 Bash toolu_0002)",
+    "PostToolUse(agent-0001 toolu_0002)",
+    "PreToolUse(agent-0001 Read toolu_0003, no result)",
+    "PreToolUse(agent-0001 Bash toolu_0004)",
+    "PostToolUseFailure(agent-0001 toolu_0004)",
+    "SubagentStop(agent-0001)",
+    "PostToolUse(Agent toolu_0001)",
+    "PreToolUse(Agent toolu_0005)",
+    "SubagentStart(agent-0002, no stop)",
+    "PostToolUse(Agent toolu_0005)",
+    "PreToolUse(Bash toolu_0006, no result)",
+    "Stop"
+  ],
+  "notes": "Every id, path, command and text is synthetic. The missing PostToolUse for toolu_0003 and toolu_0006 and the missing SubagentStop for agent-0002 are deliberate, to pin that an unobserved outcome stays unknown in the export. Event order, not timing, is the contract under test; tests assign timestamps."
+}

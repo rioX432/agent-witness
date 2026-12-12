@@ -137,6 +137,21 @@ live session; real, version-pinned captures are tracked in #97.
 | A torn last line loses only the fragment, not the next record. | tested: `crates/witness-core/src/store.rs::torn_last_line_loses_only_the_fragment_not_the_next_record` | Concurrent writers to one session file are not coordinated beyond single appends. |
 | A missing result, a direct end signal and an unknown hook stay distinct from a failure, an inferred state and an ignored event. | tested: `crates/agent-witness/tests/compat_matrix.rs::a_call_without_a_result_is_no_result_and_counted_never_failed`, `crates/agent-witness/tests/compat_matrix.rs::silence_after_activity_is_running_then_inferred_idle_never_ended`, `crates/agent-witness/tests/compat_matrix.rs::an_unknown_hook_is_an_error_event_and_an_ignored_notification_changes_nothing` | Every compat fixture is synthetic (#97); none was captured from a live session. |
 
+## OpenTelemetry export
+
+Experimental (mapping `aw-otlp-v1`, [ADR-0011](adr/0011-otel-interop-export-first.md), [mapping](interop/otel-mapping.md)). Tested against the synthetic `otel-nested` fixture and synthetic canary payloads only.
+
+| Claim | Evidence level | Boundary |
+|---|---|---|
+| The OTLP export (`export --format otlp-json`) writes one OTLP/JSON line to stdout and sends nothing. | structural: `crates/agent-witness/src/otlp.rs`; tested: `crates/agent-witness/tests/otlp_export.rs::cli_writes_one_otlp_line_and_stays_minimized_by_default` | Shape follows the OTLP/JSON rules as read on 2026-12-12; no collector was run in tests. |
+| The default OTLP export carries no prompt, tool input (values or argument names), command, path, tool output, error text or final message; `--full` is an explicit opt-in. | tested: `crates/agent-witness/tests/otlp_export.rs::canaries_never_reach_the_default_otlp_export_but_full_is_opt_in`, `crates/agent-witness/tests/otlp_export.rs::default_export_carries_no_fixture_content`, `crates/agent-witness/tests/otlp_export.rs::payload_key_names_never_reach_the_default_export` | Ids, tool names, worker types and top-level hook field names are kept and can be sensitive. Same best-effort boundary as `minimal`. |
+| A tool span is nested under a worker only when its hook carried that worker's `agent_id`; the `Agent` call that started a worker is not linked to it. | tested: `crates/agent-witness/tests/otlp_export.rs::worker_tools_nest_under_their_recorded_subagent_and_the_rest_under_the_session` | Nested workers appear flat under the session: the hooks do not say which worker started another. |
+| An unobserved result stays `UNSET` with `aw.outcome=unknown` and no invented duration; only a reported failure is `ERROR`; no model spans or token counts are emitted. | tested: `crates/agent-witness/tests/otlp_export.rs::unobserved_outcomes_stay_unset_and_unknown_and_failures_are_errors`, `crates/agent-witness/tests/otlp_export.rs::no_model_spans_tokens_or_unrecorded_attributes_are_emitted` | Span times are hook receive times, not execution times. |
+| No span ends before it starts and every `parentSpanId` names a span in the document; an end received before its start is clamped and flagged `aw.span.time_order_anomaly`. | tested: `crates/agent-witness/tests/otlp_export.rs::every_span_ends_after_it_starts_and_every_parent_exists` | Checked over the synthetic fixture and a crafted out-of-order session. Span events can still fall outside their span's time range. |
+| Re-exporting gives the same trace and span ids, and a span keeps its id when later events arrive, so duplicates can be dropped by `(traceId, spanId)`. | tested: `crates/agent-witness/tests/otlp_export.rs::re_export_is_byte_identical_and_ids_are_unique`, `crates/agent-witness/tests/otlp_export.rs::ids_survive_appended_events_so_consumers_can_dedup`, `crates/agent-witness/src/otlp.rs::fnv_matches_published_test_vectors` | FNV ids are deterministic, not random or secret. Two stores with the same session id produce the same trace id. |
+| Every recorded event is cited exactly once in the export, with its `aw:v1:` reference and attribution; a re-delivered tool hook is folded into the one span of its `tool_use_id` and cited in `aw.duplicate_refs`. | tested: `crates/agent-witness/tests/otlp_export.rs::every_recorded_event_is_cited_exactly_once`, `crates/agent-witness/tests/otlp_export.rs::redelivered_tool_hooks_fold_into_one_span_and_are_each_cited_once`, `crates/agent-witness/tests/otlp_export.rs::a_result_recorded_before_its_call_keeps_one_span` | Content is dropped by default; events are not. Folded events carry only their references, not their attribution. A re-delivered `SubagentStart` still opens a second worker span. An event without a `raw_event_ref` is counted, not cited. Generic OTel tools ignore `aw.attribution`. |
+| No Agent Trace records are emitted. | limit | The record has referenced paths but no line ranges or revisions; see the gap matrix in the mapping doc. |
+
 ## Limits
 
 | Claim | Evidence level | Boundary |
@@ -145,7 +160,7 @@ live session; real, version-pinned captures are tracked in #97.
 | No coverage guarantee. | limit | Side effects inside `Bash("script.sh")` and anything a hook does not report are never seen. Missing evidence stays missing. |
 | Records are not tamper-proof. | limit | Any process running as the same user can edit or delete the store. Append-only JSONL is not a signature. |
 | Minimization is not a guarantee. | limit | The `minimal` profile and the default export keep allowlisted metadata, which can itself be sensitive. Under `full`, nothing but signal text is removed. Threat model: [ADR-0007](adr/0007-capture-profiles-retention-export.md). |
-| Synthetic fixtures are labelled as synthetic. | tested: `crates/witness-core/tests/fixtures_lint.rs::failure_hook_fixture_is_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::subagent_fixtures_are_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::compat_fixtures_are_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::rollout_fixtures_are_synthetic_and_sanitized` | Labels are checked for the scenarios those tests name and for every `compat-*` directory. |
+| Synthetic fixtures are labelled as synthetic. | tested: `crates/witness-core/tests/fixtures_lint.rs::failure_hook_fixture_is_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::subagent_fixtures_are_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::compat_fixtures_are_explicitly_synthetic_and_doc_derived`, `crates/witness-core/tests/fixtures_lint.rs::rollout_fixtures_are_synthetic_and_sanitized`, `crates/witness-core/tests/fixtures_lint.rs::otel_fixture_is_explicitly_synthetic_and_doc_derived` | Labels are checked for the scenarios those tests name and for every `compat-*` directory. |
 
 ## Data inventory
 
@@ -177,4 +192,4 @@ default.
 - Real, version-pinned hook captures and compatibility tests: #97.
 - Live validation that hook commands receive `AGENT_WITNESS_*` variables: #97.
 - Evidence manifest: #100.
-- Interoperable export: #101.
+- Production OpenTelemetry exporters, native OTel import and Agent Trace export: no-go for now (ADR-0011, #101).

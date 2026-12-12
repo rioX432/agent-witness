@@ -367,6 +367,28 @@ fn subagent_fixtures_are_explicitly_synthetic_and_doc_derived() {
     }
 }
 
+#[test]
+fn otel_fixture_is_explicitly_synthetic_and_doc_derived() {
+    let path = fixtures_root().join("otel-nested");
+    let provenance: Value =
+        serde_json::from_str(&fs::read_to_string(path.join("provenance.json")).unwrap()).unwrap();
+    assert_eq!(provenance["provenance"], "synthetic");
+    assert_eq!(
+        provenance["contract_source"],
+        "https://code.claude.com/docs/en/hooks#subagentstop"
+    );
+    assert!(provenance["description"]
+        .as_str()
+        .unwrap()
+        .contains("Hand-written"));
+    assert!(provenance.get("captured_with").is_none());
+    let hooks = load_lines(&path.join("hooks.jsonl"));
+    assert_eq!(
+        provenance["event_count"].as_u64().unwrap() as usize,
+        hooks.len()
+    );
+}
+
 /// The sanitization gate: no real paths, usernames, secrets, or raw ids.
 #[test]
 fn fixtures_contain_no_unsanitized_data() {
