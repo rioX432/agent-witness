@@ -110,13 +110,24 @@ pub fn session_bytes(
 }
 
 /// Bytes under `path`, counting a symlink by its own size and never following it.
+/// An entry that disappears while it is walked (e.g. a concurrent `prune`
+/// removed it) counts as zero instead of failing the accounting.
 fn tree_bytes(path: &Path) -> Result<u64, RetentionError> {
-    let meta = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(io(path, e)),
+    };
     if !meta.is_dir() {
         return Ok(meta.len());
     }
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(io(path, e)),
+    };
     let mut total = 0u64;
-    for entry in fs::read_dir(path).map_err(|e| io(path, e))? {
+    for entry in entries {
         let entry = entry.map_err(|e| io(path, e))?;
         total = total.saturating_add(tree_bytes(&entry.path())?);
     }
@@ -173,8 +184,35 @@ pub fn remove_session(
     store::create_private_dir_all(trash_dir)?;
     let target = unused_trash_path(trash_dir, session_id);
     fs::rename(&dir, &target).map_err(|e| io(&dir, e))?;
-    fs::remove_dir_all(&target).map_err(|e| io(&target, e))?;
+    // A concurrent `prune` may purge this trash entry first; either way the
+    // session is gone, so that is success, not a failure.
+    remove_entry(&target)?;
     Ok(bytes)
+}
+
+/// Remove `path` (a directory tree, file or symlink, never following links).
+/// Returns `false` when it was already gone — removed by a concurrent run —
+/// and `true` when this call removed it.
+fn remove_entry(path: &Path) -> Result<bool, RetentionError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(io(path, e)),
+    };
+    let removed = if meta.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    match removed {
+        Ok(()) => Ok(true),
+        // Vanished mid-removal: fine only if nothing is left behind.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match fs::symlink_metadata(path) {
+            Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            _ => Err(io(path, e)),
+        },
+        Err(e) => Err(io(path, e)),
+    }
 }
 
 /// A trash path for `session_id` that does not exist yet.
@@ -217,17 +255,15 @@ pub fn trash_entries(trash_dir: &Path) -> Result<Vec<TrashEntry>, RetentionError
     Ok(out)
 }
 
-/// Delete every leftover trash entry. Returns how many entries and bytes were
-/// removed. Symlinks in the trash are removed as links, never followed.
+/// Delete every leftover trash entry. Returns how many entries and bytes this
+/// call removed; an entry a concurrent run removed first is not counted and is
+/// not an error. Symlinks in the trash are removed as links, never followed.
 pub fn purge_trash(trash_dir: &Path) -> Result<(usize, u64), RetentionError> {
     let mut removed = 0usize;
     let mut bytes = 0u64;
     for entry in trash_entries(trash_dir)? {
-        let meta = fs::symlink_metadata(&entry.path).map_err(|e| io(&entry.path, e))?;
-        if meta.is_dir() {
-            fs::remove_dir_all(&entry.path).map_err(|e| io(&entry.path, e))?;
-        } else {
-            fs::remove_file(&entry.path).map_err(|e| io(&entry.path, e))?;
+        if !remove_entry(&entry.path)? {
+            continue;
         }
         removed += 1;
         bytes = bytes.saturating_add(entry.bytes);
@@ -326,6 +362,32 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(bytes, leftovers[0].bytes);
         assert!(trash_entries(&trash).unwrap().is_empty());
+    }
+
+    #[test]
+    fn entries_removed_by_a_concurrent_run_are_not_failures() {
+        // Arrange: paths another prune run already removed.
+        let tmp = TempDir::new().unwrap();
+        let gone = tmp.path().join("trash").join("s1.1.0");
+
+        // Act + Assert
+        assert_eq!(tree_bytes(&gone).unwrap(), 0);
+        assert!(!remove_entry(&gone).unwrap());
+        assert_eq!(purge_trash(&tmp.path().join("trash")).unwrap(), (0, 0));
+    }
+
+    #[test]
+    fn remove_entry_removes_directories_and_files() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("d");
+        fs::create_dir_all(dir.join("nested")).unwrap();
+        fs::write(dir.join("nested").join("f"), b"x").unwrap();
+        let file = tmp.path().join("f");
+        fs::write(&file, b"y").unwrap();
+
+        assert!(remove_entry(&dir).unwrap());
+        assert!(remove_entry(&file).unwrap());
+        assert!(!dir.exists() && !file.exists());
     }
 
     #[test]

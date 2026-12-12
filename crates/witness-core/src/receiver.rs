@@ -63,12 +63,23 @@ pub struct TranscriptIngested {
 
 /// Ingests hook payloads into a [`SessionStore`], assigning monotonic
 /// `raw_ref`s per session. Cheap to construct; keeps an in-memory per-session
-/// sequence seeded lazily from what is already on disk.
+/// sequence seeded lazily from what is already on disk, and re-seeded whenever
+/// the raw log changed since this receiver's own last append.
 #[derive(Debug)]
 pub struct Receiver {
     store: SessionStore,
-    next_seq: HashMap<String, u64>,
+    next_seq: HashMap<String, SeqCache>,
     profile: CaptureProfile,
+}
+
+/// Cached sequence state for one session, valid only while the raw log still
+/// has the length this receiver left it at.
+#[derive(Debug, Clone, Copy)]
+struct SeqCache {
+    /// Next unused `raw-N` sequence.
+    next: u64,
+    /// Byte length of `raw.jsonl` right after this receiver's last append.
+    raw_len: u64,
 }
 
 /// The source record retained for one payload under a capture profile.
@@ -161,7 +172,7 @@ impl Receiver {
             }
         };
 
-        let seq = self.next_seq(&session)?;
+        let (seq, len_before) = self.next_seq(&session)?;
         let raw_ref = format!("{RAW_REF_PREFIX}{seq}");
 
         let mut event = match prepared {
@@ -203,7 +214,8 @@ impl Receiver {
         };
 
         let mut writer = self.store.open_with_agent(&session, ts, event.agent)?;
-        writer.append_raw(&raw_record)?;
+        let appended = writer.append_raw(&raw_record)?;
+        self.remember_raw_len(&session, seq, len_before, appended, writer.raw_len()?);
         writer.append(&event)?;
 
         Ok(Ingested {
@@ -291,16 +303,53 @@ impl Receiver {
         self.next_seq.clear();
     }
 
-    /// Next `raw_ref` sequence for a session, seeded from disk on first sight so
-    /// a one-shot fallback writer and a long-lived server never collide.
-    fn next_seq(&mut self, session: &str) -> Result<u64, IngestError> {
-        let next = match self.next_seq.get(session) {
-            Some(n) => *n,
+    /// Next `raw_ref` sequence for a session and the raw log's current length.
+    ///
+    /// The cache is trusted only while `raw.jsonl` still has the length this
+    /// receiver left it at. Any other writer — the `emit` fallback after a
+    /// daemon timeout, a direct write under a non-`full` capture profile, or a
+    /// prune that removed the session — changes that length, and the sequence
+    /// is re-seeded from disk, so a long-lived server never reissues a
+    /// `raw_ref` another writer already used. One `stat` per ingest keeps this
+    /// O(1); re-seeding unconditionally would re-parse the whole log each time.
+    fn next_seq(&mut self, session: &str) -> Result<(u64, Option<u64>), IngestError> {
+        let current_len = self.store.raw_len(session)?;
+        let cached = self
+            .next_seq
+            .get(session)
+            .filter(|cache| Some(cache.raw_len) == current_len)
+            .map(|cache| cache.next);
+        let next = match cached {
+            Some(next) => next,
             None => self.seed_from_disk(session)?,
         };
-        self.next_seq
-            .insert(session.to_string(), next.saturating_add(1));
-        Ok(next)
+        Ok((next, current_len))
+    }
+
+    /// Cache `seq + 1` for `session` after appending its raw record, but only
+    /// when the log grew by exactly our own line: a mismatch means another
+    /// writer appended concurrently, so the entry is dropped and the next
+    /// ingest re-seeds from disk.
+    fn remember_raw_len(
+        &mut self,
+        session: &str,
+        seq: u64,
+        len_before: Option<u64>,
+        appended: u64,
+        len_after: u64,
+    ) {
+        let expected = len_before.unwrap_or(0).saturating_add(appended);
+        if len_after == expected {
+            self.next_seq.insert(
+                session.to_string(),
+                SeqCache {
+                    next: seq.saturating_add(1),
+                    raw_len: len_after,
+                },
+            );
+        } else {
+            self.next_seq.remove(session);
+        }
     }
 
     /// First unused sequence: max(`raw-N` on disk) + 1 — not the line count.
@@ -517,6 +566,53 @@ mod tests {
         // Re-seeded from disk (max=0), so the next ref continues correctly.
         let out = rx.ingest(stop, &FixedClock(TS)).unwrap();
         assert_eq!(out.raw_ref, "raw-1");
+    }
+
+    #[test]
+    fn another_writer_between_ingests_forces_reseed_without_duplicate_raw_refs() {
+        // Arrange: a long-lived receiver (the daemon) and one-shot writers
+        // (the emit fallback / non-full profile) sharing one store.
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut daemon = Receiver::new(SessionStore::new(tmp.path()));
+        let stop = r#"{"hook_event_name":"Stop","session_id":"s1","stop_hook_active":false}"#;
+        const ROUNDS: usize = 3;
+
+        // Act: alternate daemon writes with direct writes.
+        let mut refs = Vec::new();
+        for _ in 0..ROUNDS {
+            refs.push(daemon.ingest(stop, &FixedClock(TS)).unwrap().raw_ref);
+            let mut direct = Receiver::with_capture_profile(
+                SessionStore::new(tmp.path()),
+                CaptureProfile::Minimal,
+            );
+            refs.push(direct.ingest(stop, &FixedClock(TS)).unwrap().raw_ref);
+        }
+
+        // Assert: every ref is unique on disk and in order.
+        let on_disk: Vec<String> = daemon
+            .store()
+            .read_raw("s1")
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|r| r.raw_ref)
+            .collect();
+        let expected: Vec<String> = (0..ROUNDS * 2).map(|n| format!("raw-{n}")).collect();
+        assert_eq!(refs, expected);
+        assert_eq!(on_disk, expected);
+    }
+
+    #[test]
+    fn removed_session_reseeds_from_zero() {
+        let (tmp, mut rx) = receiver();
+        let stop = r#"{"hook_event_name":"Stop","session_id":"s1","stop_hook_active":false}"#;
+        rx.ingest(stop, &FixedClock(TS)).unwrap();
+        rx.ingest(stop, &FixedClock(TS)).unwrap();
+        std::fs::remove_dir_all(tmp.path().join("s1")).unwrap();
+
+        let out = rx.ingest(stop, &FixedClock(TS)).unwrap();
+
+        assert_eq!(out.raw_ref, "raw-0");
     }
 
     #[test]

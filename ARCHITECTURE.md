@@ -68,7 +68,7 @@ crates/
     src/backup.rs       # shared timestamped-backup naming for init + skill
     src/emit.rs         # hook bridge: stdin -> socket, store fallback (direct write for non-full profiles)
     src/capture.rs      # capture-profile config: env > ~/.agent-witness/config.json > default full
-    src/prune.rs        # disk usage, dry-run selection, confirmed deletion (never active sessions)
+    src/prune.rs        # disk usage, dry-run selection, confirmed deletion (never sessions inferred active)
     src/export.rs       # explicit session export, minimized by default
     src/watch.rs        # unix socket server daemon
     src/ls.rs           # session table (+ --live filter, STATE column)

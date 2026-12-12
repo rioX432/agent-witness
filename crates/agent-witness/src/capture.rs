@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_witness_core::store::{create_private_dir_all, write_private_file};
+use agent_witness_core::store::{create_private_dir_all, write_private_temp};
 use agent_witness_core::CaptureProfile;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -152,7 +152,7 @@ pub fn write_profile(app_home: &Path, profile: CaptureProfile) -> Result<PathBuf
     let tmp = app_home.join(CONFIG_TMP_FILE);
     let mut json = serde_json::to_string_pretty(&Value::Object(map))?;
     json.push('\n');
-    write_private_file(&tmp, json.as_bytes())?;
+    write_private_temp(&tmp, json.as_bytes())?;
     std::fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
     Ok(path)
 }
@@ -239,5 +239,24 @@ mod tests {
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(&home), 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftover_temp_with_a_loose_mode_still_yields_an_owner_only_config() {
+        use std::os::unix::fs::PermissionsExt;
+        // Arrange: a crash-left temp file readable by everyone.
+        let tmp = TempDir::new().unwrap();
+        let leftover = tmp.path().join(CONFIG_TMP_FILE);
+        std::fs::write(&leftover, b"stale").unwrap();
+        std::fs::set_permissions(&leftover, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // Act
+        let path = write_profile(tmp.path(), CaptureProfile::Minimal).unwrap();
+
+        // Assert
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(!leftover.exists());
     }
 }

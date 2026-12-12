@@ -396,30 +396,25 @@ fn disk_usage_drops_by_exactly_the_selected_bytes_on_a_synthetic_store() {
     assert!(after < before);
 }
 
-#[tokio::test]
-async fn daemon_resolving_minimal_minimizes_payloads_from_a_full_emit() {
+type DaemonHandle = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+);
+
+/// Start the real `watch` daemon resolving `profile`, and wait for its socket.
+async fn start_daemon(socket: &Path, root: &Path, profile: CaptureProfile) -> DaemonHandle {
     use agent_witness::watch;
     use agent_witness_core::{Clock, SystemClock};
     const POLL: std::time::Duration = std::time::Duration::from_millis(10);
     const ATTEMPTS: usize = 500;
 
-    let tmp = tempfile::TempDir::new().unwrap();
-    let socket = tmp.path().join("run").join("witness.sock");
-    let root = tmp.path().join("sessions");
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let clock: Arc<dyn Clock + Send + Sync> = Arc::new(SystemClock);
-    let (sock, store_root) = (socket.clone(), root.clone());
+    let (sock, store_root) = (socket.to_path_buf(), root.to_path_buf());
     let server = tokio::spawn(async move {
-        watch::run_watch_with_profile(
-            &sock,
-            &store_root,
-            clock,
-            false,
-            || CaptureProfile::Minimal,
-            async {
-                let _ = stop_rx.await;
-            },
-        )
+        watch::run_watch_with_profile(&sock, &store_root, clock, false, move || profile, async {
+            let _ = stop_rx.await;
+        })
         .await
     });
     for _ in 0..ATTEMPTS {
@@ -428,6 +423,15 @@ async fn daemon_resolving_minimal_minimizes_payloads_from_a_full_emit() {
         }
         tokio::time::sleep(POLL).await;
     }
+    (stop_tx, server)
+}
+
+#[tokio::test]
+async fn daemon_resolving_minimal_minimizes_payloads_from_a_full_emit() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let socket = tmp.path().join("run").join("witness.sock");
+    let root = tmp.path().join("sessions");
+    let (stop_tx, server) = start_daemon(&socket, &root, CaptureProfile::Minimal).await;
 
     let transcript = write_transcript(tmp.path());
     let outcome = emit::run_emit_with_profile(
@@ -454,4 +458,39 @@ async fn daemon_resolving_minimal_minimizes_payloads_from_a_full_emit() {
     assert!(!dir_text(&root).contains(CANARY));
     let raw = SessionStore::new(&root).read_raw(SESSION).unwrap();
     assert_eq!(raw.records[0].capture.as_deref(), Some("minimal-v1"));
+}
+
+#[tokio::test]
+async fn direct_writes_between_daemon_writes_never_duplicate_a_raw_ref() {
+    // Arrange: a running daemon; emit alternates between forwarding (full) and
+    // writing the store directly (minimal), as a profile change or a daemon
+    // ack timeout would.
+    let tmp = tempfile::TempDir::new().unwrap();
+    let socket = tmp.path().join("run").join("witness.sock");
+    let root = tmp.path().join("sessions");
+    let (stop_tx, server) = start_daemon(&socket, &root, CaptureProfile::Full).await;
+    let transcript = write_transcript(tmp.path());
+    let profiles = [
+        (CaptureProfile::Full, EmitOutcome::Forwarded),
+        (CaptureProfile::Minimal, EmitOutcome::Fallback),
+        (CaptureProfile::Full, EmitOutcome::Forwarded),
+        (CaptureProfile::Minimal, EmitOutcome::Fallback),
+        (CaptureProfile::Full, EmitOutcome::Forwarded),
+    ];
+
+    // Act
+    for (payload, (profile, expected)) in payloads(&transcript).into_iter().zip(profiles) {
+        let outcome = emit::run_emit_with_profile(&socket, &root, payload, false, None, profile)
+            .await
+            .unwrap();
+        assert_eq!(outcome, expected);
+    }
+    let _ = stop_tx.send(());
+    server.await.unwrap().unwrap();
+
+    // Assert: one record per payload, each with a distinct, ordered raw_ref.
+    let raw = SessionStore::new(&root).read_raw(SESSION).unwrap();
+    let refs: Vec<String> = raw.records.into_iter().map(|r| r.raw_ref).collect();
+    let expected: Vec<String> = (0..profiles.len()).map(|n| format!("raw-{n}")).collect();
+    assert_eq!(refs, expected);
 }

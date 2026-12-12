@@ -148,9 +148,9 @@ async fn handle_connection(
         }
         Err(e) => {
             eprintln!("agent-witness watch: ingest error: {e}");
-            // The failed seq left a gap and emit's fallback may write records
-            // directly now; drop cached sequences so the next ingest re-seeds
-            // from disk and cannot reissue a raw_ref.
+            // emit's fallback may write records directly now. The receiver
+            // already re-seeds when raw.jsonl changed since its own last
+            // append; dropping every cached sequence here is belt-and-braces.
             receiver.reset_seq_cache();
         }
     }

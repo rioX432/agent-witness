@@ -335,6 +335,20 @@ impl SessionStore {
         })
     }
 
+    /// Current byte length of a session's raw source log, or `None` when it
+    /// does not exist yet. One `stat`, no parse: a long-lived writer compares
+    /// it with the length after its own last append to detect records another
+    /// writer (e.g. the `emit` fallback) appended in between.
+    pub fn raw_len(&self, session_id: &str) -> Result<Option<u64>, StoreError> {
+        validate_session_id(session_id)?;
+        let raw_path = self.session_dir(session_id).join(RAW_FILE);
+        match fs::metadata(&raw_path) {
+            Ok(metadata) => Ok(Some(metadata.len())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(StoreError::io(&raw_path, e)),
+        }
+    }
+
     /// Write (overwriting) a session's `usage.json` sidecar atomically.
     ///
     /// The record is derived data recomputed from the whole transcript, so a
@@ -350,7 +364,7 @@ impl SessionStore {
         let tmp_path = dir.join(USAGE_TMP_FILE);
         let final_path = dir.join(USAGE_FILE);
         let json = serde_json::to_string_pretty(usage)?;
-        write_private_file(&tmp_path, json.as_bytes())?;
+        write_private_temp(&tmp_path, json.as_bytes())?;
         fs::rename(&tmp_path, &final_path).map_err(|e| StoreError::io(&final_path, e))?;
         Ok(())
     }
@@ -398,7 +412,7 @@ impl SessionStore {
         let dir = self.session_dir(session_id);
         let tmp_path = dir.join(format!("{SUMMARY_TMP_PREFIX}{}", std::process::id()));
         let final_path = dir.join(SUMMARY_FILE);
-        if let Err(e) = write_private_file(&tmp_path, bytes) {
+        if let Err(e) = write_private_temp(&tmp_path, bytes) {
             let _ = fs::remove_file(&tmp_path);
             return Err(e);
         }
@@ -465,8 +479,9 @@ fn open_private_append(path: &Path) -> Result<File, StoreError> {
 }
 
 /// Write (create or truncate) `path` with `bytes`, creating it owner-only if
-/// absent. Callers that need atomic replacement write a temp sibling with this
-/// and rename it, so the replacement carries the private mode.
+/// absent; an existing file keeps its mode. Callers that need atomic
+/// replacement write a temp sibling with [`write_private_temp`] and rename it,
+/// so the replacement carries the private mode.
 pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let mut file = private_options()
         .write(true)
@@ -474,6 +489,34 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
         .truncate(true)
         .open(path)
         .map_err(|e| StoreError::io(path, e))?;
+    file.write_all(bytes).map_err(|e| StoreError::io(path, e))?;
+    file.flush().map_err(|e| StoreError::io(path, e))
+}
+
+/// Write a temp file that is renamed into place afterwards, always owner-only.
+///
+/// A leftover at `path` (from a crashed or older run) is removed first, so a
+/// stale mode or a symlink planted there is never reused; on Unix the mode is
+/// then also set explicitly to `0600` on the open handle, so the replacement
+/// carries the private mode even if another writer recreated the name.
+pub fn write_private_temp(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(StoreError::io(path, e)),
+    }
+    let mut file = private_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| StoreError::io(path, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(PRIVATE_FILE_MODE))
+            .map_err(|e| StoreError::io(path, e))?;
+    }
     file.write_all(bytes).map_err(|e| StoreError::io(path, e))?;
     file.flush().map_err(|e| StoreError::io(path, e))
 }
@@ -606,7 +649,8 @@ impl SessionWriter {
     /// Append one raw source record as a single JSONL line and flush it. The
     /// verbatim payload lives in [`RawRecord::raw`]; serde escaping keeps it on
     /// one physical line even if the original payload spanned several.
-    pub fn append_raw(&mut self, record: &RawRecord) -> Result<(), StoreError> {
+    /// Returns the number of bytes appended (the line plus its newline).
+    pub fn append_raw(&mut self, record: &RawRecord) -> Result<u64, StoreError> {
         let mut line = serde_json::to_string(record)?;
         line.push('\n');
         self.raw_file
@@ -615,7 +659,15 @@ impl SessionWriter {
         self.raw_file
             .flush()
             .map_err(|e| StoreError::io(&self.raw_path, e))?;
-        Ok(())
+        Ok(u64::try_from(line.len()).unwrap_or(u64::MAX))
+    }
+
+    /// Current byte length of the raw source log this writer appends to.
+    pub fn raw_len(&self) -> Result<u64, StoreError> {
+        self.raw_file
+            .metadata()
+            .map(|m| m.len())
+            .map_err(|e| StoreError::io(&self.raw_path, e))
     }
 
     /// Path to the event log this writer appends to.
@@ -861,6 +913,49 @@ mod tests {
         let back = store.read_usage("sess-ow").unwrap().unwrap();
         assert_eq!(back.per_model.len(), 1);
         assert_eq!(back.per_model[0].input_tokens, 10);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftover_usage_temp_with_a_loose_mode_does_not_leak_into_the_sidecar() {
+        use std::os::unix::fs::PermissionsExt;
+        // Arrange: a crash-left temp file readable by everyone.
+        let tmp = TempDir::new().unwrap();
+        let store = SessionStore::new(tmp.path());
+        let dir = tmp.path().join("sess-tmp");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(USAGE_TMP_FILE), b"stale").unwrap();
+        fs::set_permissions(dir.join(USAGE_TMP_FILE), fs::Permissions::from_mode(0o644)).unwrap();
+
+        // Act
+        store.write_usage(&sample_usage("sess-tmp")).unwrap();
+
+        // Assert
+        let mode = fs::metadata(dir.join(USAGE_FILE))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, PRIVATE_FILE_MODE);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_temp_replaces_a_leftover_symlink_instead_of_writing_through_it() {
+        let tmp = TempDir::new().unwrap();
+        let target = tmp.path().join("target");
+        fs::write(&target, b"keep").unwrap();
+        let link = tmp.path().join("x.tmp");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        write_private_temp(&link, b"new").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        assert!(!fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read(&link).unwrap(), b"new");
     }
 
     #[test]
